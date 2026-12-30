@@ -1,0 +1,81 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by scripts/gen_vs_projects.py from the CMake files -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{213DA3CE-CA74-5CC8-AD33-E8FBC0155C98}</ProjectGuid>
+    <RootNamespace>XvMedia</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <XvUseFFmpeg>true</XvUseFFmpeg>
+    <XvUseVlc>true</XvUseVlc>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <!-- The toolset of the Visual Studio that opens the project: v143 in 2022, v145 in 2026 -->
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="XvMediaEditor.props" />
+  </ImportGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(XvRoot)media\src;$(XvVlcDir)sdk\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>XV_MEDIA_BUILD;XV_HAVE_LIBVLC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(XvVlcDir)sdk\lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>libvlc.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClInclude Include="..\media\include\XvMedia\XvCatalog.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvExport.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvMediaInfo.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvPreview.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvSettings.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvTranscoder.h" />
+    <ClInclude Include="..\media\src\XvAudioChain.h" />
+    <ClInclude Include="..\media\src\XvCatalogTables.h" />
+    <ClInclude Include="..\media\src\XvEncoder.h" />
+    <ClInclude Include="..\media\src\XvFFmpeg.h" />
+    <ClInclude Include="..\media\src\XvGeometry.h" />
+    <ClInclude Include="..\media\src\XvMuxer.h" />
+    <ClInclude Include="..\media\src\XvQueue.h" />
+    <ClInclude Include="..\media\src\XvSource.h" />
+    <ClInclude Include="..\media\src\XvVideoChain.h" />
+    <ClInclude Include="..\media\src\XvVlcBridge.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\media\src\XvAudioChain.cpp" />
+    <ClCompile Include="..\media\src\XvCatalog.cpp" />
+    <ClCompile Include="..\media\src\XvEncoder.cpp" />
+    <ClCompile Include="..\media\src\XvFFmpeg.cpp" />
+    <ClCompile Include="..\media\src\XvGeometry.cpp" />
+    <ClCompile Include="..\media\src\XvMuxer.cpp" />
+    <ClCompile Include="..\media\src\XvPresets.cpp" />
+    <ClCompile Include="..\media\src\XvPreview.cpp" />
+    <ClCompile Include="..\media\src\XvSource.cpp" />
+    <ClCompile Include="..\media\src\XvTranscoder.cpp" />
+    <ClCompile Include="..\media\src\XvVideoChain.cpp" />
+    <ClCompile Include="..\media\src\XvVlcBridge.cpp" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="XvMediaEditor.targets" />
+</Project>

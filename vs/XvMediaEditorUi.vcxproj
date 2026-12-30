@@ -1,0 +1,73 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Made by scripts/gen_vs_projects.py from the CMake files -->
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{20996117-23E2-582E-BE1A-F6DC196235EC}</ProjectGuid>
+    <RootNamespace>XvMediaEditorUi</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <XvUseQt>true</XvUseQt>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <!-- The toolset of the Visual Studio that opens the project: v143 in 2022, v145 in 2026 -->
+  <PropertyGroup Label="Configuration">
+    <ConfigurationType>StaticLibrary</ConfigurationType>
+    <PlatformToolset>$(DefaultPlatformToolset)</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Debug'">true</UseDebugLibraries>
+    <UseDebugLibraries Condition="'$(Configuration)'=='Release'">false</UseDebugLibraries>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ImportGroup Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+    <Import Project="XvMediaEditor.props" />
+  </ImportGroup>
+  <ItemGroup>
+    <ClInclude Include="..\app\src\EditPanel.h" />
+    <ClInclude Include="..\app\src\EncodingPanel.h" />
+    <ClInclude Include="..\app\src\Icons.h" />
+    <ClInclude Include="..\app\src\JobRunner.h" />
+    <ClInclude Include="..\app\src\MainWindow.h" />
+    <ClInclude Include="..\app\src\MediaLoader.h" />
+    <ClInclude Include="..\app\src\PresetPanel.h" />
+    <ClInclude Include="..\app\src\PreviewCanvas.h" />
+    <ClInclude Include="..\app\src\PreviewPanel.h" />
+    <ClInclude Include="..\app\src\SettingsStore.h" />
+    <ClInclude Include="..\app\src\SourceList.h" />
+    <ClInclude Include="..\app\src\Theme.h" />
+    <ClInclude Include="..\app\src\TracksPanel.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="..\app\src\EditPanel.cpp" />
+    <ClCompile Include="..\app\src\EncodingPanel.cpp" />
+    <ClCompile Include="..\app\src\Icons.cpp" />
+    <ClCompile Include="..\app\src\JobRunner.cpp" />
+    <ClCompile Include="..\app\src\MainWindow.cpp" />
+    <ClCompile Include="..\app\src\MediaLoader.cpp" />
+    <ClCompile Include="..\app\src\PresetPanel.cpp" />
+    <ClCompile Include="..\app\src\PreviewCanvas.cpp" />
+    <ClCompile Include="..\app\src\PreviewPanel.cpp" />
+    <ClCompile Include="..\app\src\SettingsStore.cpp" />
+    <ClCompile Include="..\app\src\SourceList.cpp" />
+    <ClCompile Include="..\app\src\Theme.cpp" />
+    <ClCompile Include="..\app\src\TracksPanel.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="XvMedia.vcxproj">
+      <Project>{213DA3CE-CA74-5CC8-AD33-E8FBC0155C98}</Project>
+    </ProjectReference>
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Import Project="XvMediaEditor.targets" />
+</Project>

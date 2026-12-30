@@ -1,0 +1,88 @@
+#pragma once
+
+#include "PreviewCanvas.h"
+#include "SourceList.h"
+
+#include <XvMedia/XvPreview.h>
+
+#include <QThread>
+#include <QTimer>
+
+#include <atomic>
+
+class QButtonGroup;
+class QLabel;
+class QPushButton;
+class QSlider;
+
+struct PreviewRequest {
+    int serial = 0;
+    QString url;
+    double time = 0;
+    bool source = true; // or the result
+    XvEdit edit;
+    XvOutputSettings output;
+    QSize room; // for the source picture
+};
+
+// Makes the pictures in its own thread. Only the latest request counts.
+class PreviewWorker : public QObject {
+    Q_OBJECT
+public:
+    std::atomic<int> latest{0};
+
+public slots:
+    void render(const PreviewRequest &request);
+
+signals:
+    void ready(int serial, const QImage &image, const QString &error);
+
+private:
+    QString m_url;
+    std::unique_ptr<XvPreview> m_preview;
+};
+
+// The picture of the chosen file with a time slider
+class PreviewPanel : public QWidget {
+    Q_OBJECT
+public:
+    enum Mode { Crop, Result };
+
+    explicit PreviewPanel(QWidget *parent = nullptr);
+    ~PreviewPanel() override;
+
+    void setSource(const Source *source, const XvOutputSettings &output); // nullptr: none
+    void setMode(Mode mode);
+    void setCropAspect(double aspect) { m_canvas->setCropAspect(aspect); }
+    PreviewCanvas *canvas() const { return m_canvas; }
+    QImage picture() const { return m_picture; } // for tests
+
+signals:
+    void cropChanged(const XvCrop &crop);
+    void logoChanged(const XvLogo &logo);
+    void requested(const PreviewRequest &request); // to the worker
+
+private:
+    void refresh();
+    void send();
+    void updateTime();
+
+    PreviewCanvas *m_canvas;
+    QSlider *m_slider;
+    QLabel *m_time, *m_size;
+    QButtonGroup *m_modes;
+    QThread m_thread;
+    PreviewWorker *m_worker;
+    QTimer m_delay;
+    Mode m_mode = Result;
+    int m_serial = 0;
+
+    int m_id = 0;
+    QString m_url;
+    double m_duration = 0;
+    XvTrack m_track;
+    bool m_hasVideo = false;
+    XvEdit m_edit;
+    XvOutputSettings m_output;
+    QImage m_picture;
+};

@@ -1,0 +1,334 @@
+// Works with the real window. XV_TEST_MEDIA is the directory with the clips; with XV_SCREENSHOTS
+// pictures of the window are saved there.
+#include "EditPanel.h"
+#include "EncodingPanel.h"
+#include "MainWindow.h"
+#include "PresetPanel.h"
+#include "PreviewPanel.h"
+#include "SettingsStore.h"
+#include "Theme.h"
+
+#include <XvMedia/XvCatalog.h>
+#include <XvMedia/XvPreview.h>
+
+#include <QComboBox>
+#include <QLineEdit>
+#include <QMimeData>
+#include <QPushButton>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTabWidget>
+#include <QTemporaryDir>
+#include <QTreeWidget>
+#include <QtNetwork/QTcpServer>
+#include <QtTest>
+
+class TestApp : public QObject {
+    Q_OBJECT
+
+    QString m_media;
+    QTemporaryDir m_out;
+    std::unique_ptr<MainWindow> m_window;
+
+    QString clip(const QString &name) const { return m_media + QLatin1Char('/') + name; }
+    void shot(const QString &name)
+    {
+        const QString dir = qEnvironmentVariable("XV_SCREENSHOTS");
+        if (dir.isEmpty())
+            return;
+        QTest::qWait(400);
+        m_window->grab().save(dir + QLatin1Char('/') + name + QStringLiteral(".png"));
+    }
+    void add(const QStringList &names)
+    {
+        QStringList files;
+        for (const QString &n : names)
+            files << clip(n);
+        m_window->addFiles(files);
+        QTRY_VERIFY_WITH_TIMEOUT(std::none_of(m_window->model()->sources().begin(), m_window->model()->sources().end(),
+                                              [](const Source &s) { return s.state == Source::State::Reading; }), 20000);
+    }
+    const Source &source(int row) const { return m_window->model()->sources()[row]; }
+    void choose(int row) { m_window->list()->setCurrentIndex(m_window->model()->index(row)); }
+    void convert()
+    {
+        QSignalSpy finished(m_window->runner(), &JobRunner::finished);
+        m_window->start();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() == 1, 60000);
+    }
+    XvMediaInfo result(int row) const
+    {
+        XvMediaInfo info;
+        std::string error;
+        if (!XvProbe(source(row).output.toStdString(), info, error))
+            qWarning("%s: %s", qPrintable(source(row).output), error.c_str());
+        return info;
+    }
+    // Where a point of the source (0 to 1) is in the canvas
+    QPoint at(double x, double y) const
+    {
+        const PreviewCanvas *c = m_window->preview()->canvas();
+        const QRectF room = QRectF(c->rect()).adjusted(12, 12, -12, -12);
+        QRectF area(QPointF(), QSizeF(m_window->preview()->picture().size()).scaled(room.size(), Qt::KeepAspectRatio));
+        area.moveCenter(room.center());
+        return (area.topLeft() + QPointF(area.width() * x, area.height() * y)).toPoint();
+    }
+    void drag(QPoint from, QPoint to)
+    {
+        QWidget *c = m_window->preview()->canvas();
+        const auto send = [&](QEvent::Type type, QPoint p, Qt::MouseButton button, Qt::MouseButtons buttons) {
+            QMouseEvent e(type, p, c->mapToGlobal(p), button, buttons, Qt::NoModifier);
+            QApplication::sendEvent(c, &e);
+        };
+        send(QEvent::MouseButtonPress, from, Qt::LeftButton, Qt::LeftButton);
+        for (int i = 1; i <= 5; ++i)
+            send(QEvent::MouseMove, from + (to - from) * i / 5, Qt::NoButton, Qt::LeftButton);
+        send(QEvent::MouseButtonRelease, to, Qt::LeftButton, Qt::NoButton);
+    }
+
+private slots:
+    void initTestCase()
+    {
+        QStandardPaths::setTestModeEnabled(true);
+        QCoreApplication::setApplicationName(QStringLiteral("XvMediaEditorTest-%1").arg(QCoreApplication::applicationPid()));
+        Theme::apply(*qApp);
+        m_media = qEnvironmentVariable("XV_TEST_MEDIA");
+        QVERIFY2(QFile::exists(clip(QStringLiteral("a.mp4"))), "XV_TEST_MEDIA");
+    }
+    void init()
+    {
+        m_window = std::make_unique<MainWindow>();
+        m_window->resize(1320, 780);
+        m_window->show();
+        m_window->setOutputFolder(m_out.path());
+        m_window->setMode(MainWindow::Separate);
+        m_window->presetPanel()->choose(QStringLiteral("mp4-h264"));
+    }
+    void cleanup() { m_window.reset(); }
+    void cleanupTestCase() { QDir(QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation)).removeRecursively(); }
+
+    void loading()
+    {
+        add({QStringLiteral("long.mp4"), QStringLiteral("cover.mp3"), QStringLiteral("broken.mp4"), QStringLiteral("text.srt")});
+        QCOMPARE(m_window->model()->rowCount(), 4);
+        QCOMPARE(source(0).state, Source::State::Ready);
+        QCOMPARE(source(1).state, Source::State::Ready);
+        QCOMPARE(source(2).state, Source::State::Unreadable);
+        QVERIFY(!source(2).message.isEmpty());
+        QCOMPARE(source(3).state, Source::State::Ready);
+        QTRY_VERIFY(!source(0).thumbnail.isNull() && !source(1).thumbnail.isNull());
+        QCOMPARE(m_window->list()->currentId(), source(0).id);
+        QTRY_COMPARE_WITH_TIMEOUT(m_window->preview()->picture().size(), QSize(1280, 720), 10000);
+        shot(QStringLiteral("format"));
+        // Order and removal
+        m_window->model()->move(0, 3);
+        QCOMPARE(source(3).title, QStringLiteral("long.mp4"));
+        choose(0);
+        QTest::keyClick(m_window->list(), Qt::Key_Delete);
+        QCOMPARE(m_window->model()->rowCount(), 3);
+    }
+
+    void archive()
+    {
+        add({QStringLiteral("a.mp4"), QStringLiteral("archive.zip")});
+        QTRY_COMPARE(m_window->model()->rowCount(), 3);
+        QTRY_VERIFY(source(1).state == Source::State::Ready && source(2).state == Source::State::Ready);
+        QCOMPARE(source(2).title, QStringLiteral("archive.zip · b.mp4"));
+        QCOMPARE(source(1).info.backend, XvBackend::LibVlc);
+        convert();
+        QCOMPARE(source(2).state, Source::State::Done);
+        QCOMPARE(QFileInfo(source(2).output).fileName(), QStringLiteral("b.mp4"));
+        QVERIFY(qAbs(result(2).duration - 2) < 0.2);
+    }
+
+    void crop()
+    {
+        add({QStringLiteral("long.mp4")});
+        m_window->tabs()->setCurrentWidget(m_window->editPanel());
+        m_window->preview()->setMode(PreviewPanel::Crop);
+        QTRY_VERIFY(!m_window->preview()->picture().isNull());
+        QTest::qWait(200);
+        // A new frame, then its right side, then all of it
+        drag(at(0.25, 0.25), at(0.75, 0.75));
+        XvCrop c = source(0).edit.crop;
+        QVERIFY2(qAbs(c.x - 320) <= 6 && qAbs(c.y - 180) <= 6 && qAbs(c.width - 640) <= 8 && qAbs(c.height - 360) <= 8,
+                 qPrintable(QStringLiteral("%1 %2 %3 %4").arg(c.x).arg(c.y).arg(c.width).arg(c.height)));
+        QVERIFY(c.x % 2 == 0 && c.width % 2 == 0);
+        drag(at(0.75, 0.5), at(0.9, 0.5));
+        QVERIFY(qAbs(source(0).edit.crop.width - 832) <= 8 && source(0).edit.crop.x == c.x);
+        drag(at(0.5, 0.4), at(0.1, 0.4));
+        QCOMPARE(source(0).edit.crop.x, 0); // stops at the border
+        QVERIFY(qAbs(source(0).edit.crop.width - 832) <= 8);
+        shot(QStringLiteral("crop"));
+        // With a fixed shape
+        auto *shape = m_window->editPanel()->findChildren<QComboBox *>().first();
+        shape->setCurrentIndex(shape->findText(QStringLiteral("1:1 (square)")));
+        emit shape->activated(shape->currentIndex());
+        c = source(0).edit.crop;
+        QVERIFY2(qAbs(c.width - c.height) <= 2, qPrintable(QStringLiteral("%1 × %2").arg(c.width).arg(c.height)));
+        drag(at(double(c.x + c.width) / 1280, double(c.y + c.height) / 720), at(0.95, 0.95));
+        QVERIFY(qAbs(source(0).edit.crop.width - source(0).edit.crop.height) <= 2 && source(0).edit.crop.width > c.width);
+        c = source(0).edit.crop;
+        m_window->preview()->setMode(PreviewPanel::Result);
+        QTRY_COMPARE_WITH_TIMEOUT(m_window->preview()->picture().size(), QSize(c.width, c.height), 10000);
+    }
+
+    void editAndConvert()
+    {
+        add({QStringLiteral("a.mp4"), QStringLiteral("b.mp4")});
+        m_window->tabs()->setCurrentWidget(m_window->editPanel());
+        XvEdit e;
+        e.crop = {40, 20, 240, 136};
+        e.size = {480, 480, XvFit::Pad, true};
+        m_window->editPanel()->setCrop(e.crop);
+        m_window->model()->change(source(0).id, [&](Source &s) { s.edit = e; });
+        choose(1);
+        choose(0);
+        m_window->editPanel()->chooseLogo(clip(QStringLiteral("logo.png")));
+        QTRY_COMPARE_WITH_TIMEOUT(m_window->preview()->picture().size(), QSize(480, 480), 10000);
+        QTest::qWait(200);
+        // The logo is dragged to the lower left
+        const XvLogo before = source(0).edit.logo;
+        const double w = before.width, h = before.width / 2; // 64 x 32
+        const QPoint middle = at(before.x * (1 - w) + w / 2, before.y * (1 - h) + h / 2);
+        drag(middle, at(w / 2 + 0.05, 1 - h / 2 - 0.05));
+        const XvLogo after = source(0).edit.logo;
+        QVERIFY2(qAbs(after.x - 0.05 / (1 - w)) < 0.02 && qAbs(after.y - (1 - 0.05 / (1 - h))) < 0.02, qPrintable(QStringLiteral("%1 %2").arg(after.x).arg(after.y)));
+        shot(QStringLiteral("logo"));
+        for (QPushButton *b : m_window->editPanel()->findChildren<QPushButton *>())
+            if (b->text() == QStringLiteral("Use these edits for all files"))
+                b->click();
+        QVERIFY(source(1).edit == source(0).edit);
+
+        convert();
+        for (int i = 0; i < 2; ++i) {
+            QCOMPARE(source(i).state, Source::State::Done);
+            QCOMPARE(result(i).tracks[0].width, 480);
+            QCOMPARE(result(i).tracks[0].height, 480);
+        }
+        // The logo is where it was put
+        XvPreview p;
+        QVERIFY(p.open(source(0).output.toStdString()));
+        const XvImage image = p.source(1);
+        const int x = int((after.x * (1 - w) + w / 2) * 480), y = int((after.y * (1 - h) + h / 2) * 480);
+        const uint8_t *pixel = &image.rgba[size_t(y * 480 + x) * 4];
+        QVERIFY2(pixel[0] > 200 && pixel[1] < 60 && pixel[2] > 200, qPrintable(QStringLiteral("%1 %2 %3").arg(pixel[0]).arg(pixel[1]).arg(pixel[2])));
+        // The next run does not overwrite
+        const QString first = source(0).output;
+        convert();
+        QVERIFY(source(0).output != first && QFile::exists(first));
+        shot(QStringLiteral("done"));
+    }
+
+    void merging()
+    {
+        add({QStringLiteral("a.mp4"), QStringLiteral("c.mkv"), QStringLiteral("b.mp4")});
+        m_window->setMode(MainWindow::Join);
+        convert();
+        QCOMPARE(source(0).state, Source::State::Done);
+        QCOMPARE(source(0).output, source(2).output);
+        QVERIFY2(qAbs(result(0).duration - 8) < 0.2, qPrintable(QString::number(result(0).duration)));
+
+        m_window->model()->remove({0, 1, 2});
+        add({QStringLiteral("a.mp4"), QStringLiteral("song.mp3")});
+        m_window->setMode(MainWindow::Combine);
+        convert();
+        QCOMPARE(result(0).tracks.size(), size_t(3));
+    }
+
+    void formats()
+    {
+        add({QStringLiteral("b.mp4")});
+        // Every preset survives the controls unchanged, and the file format too
+        for (const XvPreset &p : XvCatalog::presets()) {
+            m_window->presetPanel()->choose(QString::fromStdString(p.id));
+            QVERIFY2(m_window->encodingPanel()->settings() == p.settings, p.id.c_str());
+            QVERIFY2(fromJson(toJson(p.settings)) == p.settings, p.id.c_str());
+            QVERIFY2(m_window->presetPanel()->currentName() == QString::fromStdString(p.name), p.id.c_str());
+        }
+        m_window->presetPanel()->choose(QStringLiteral("mp4-h264"));
+        m_window->tabs()->setCurrentWidget(m_window->encodingPanel());
+        shot(QStringLiteral("encoding"));
+        // Another container brings encoders that it can hold
+        const QList<QComboBox *> boxes = m_window->encodingPanel()->findChildren<QComboBox *>();
+        QComboBox *container = nullptr;
+        for (QComboBox *b : boxes)
+            if (b->findData(QStringLiteral("webm")) >= 0)
+                container = b;
+        QVERIFY(container);
+        container->setCurrentIndex(container->findData(QStringLiteral("webm")));
+        emit container->activated(container->currentIndex());
+        QCOMPARE(m_window->encodingPanel()->settings().container, std::string("webm"));
+        QCOMPARE(m_window->encodingPanel()->settings().audio.encoder, std::string("libopus"));
+        QVERIFY(m_window->presetPanel()->currentName().contains(QStringLiteral("changed")));
+        convert();
+        QCOMPARE(source(0).state, Source::State::Done);
+        QVERIFY(source(0).output.endsWith(QStringLiteral(".webm")));
+        // Many files get a folder
+        for (const char *id : {"hls", "jpeg-sequence"}) {
+            m_window->presetPanel()->choose(QString::fromLatin1(id));
+            convert();
+            QCOMPARE(source(0).state, Source::State::Done);
+            QVERIFY2(QFileInfo(source(0).output).dir().entryList(QDir::Files).size() >= 2, qPrintable(source(0).output));
+        }
+        // Search
+        auto *tree = m_window->presetPanel()->findChild<QTreeWidget *>();
+        m_window->presetPanel()->findChild<QLineEdit *>()->setText(QStringLiteral("dvd"));
+        int visible = 0;
+        for (int g = 0; g < tree->topLevelItemCount(); ++g)
+            for (int i = 0; i < tree->topLevelItem(g)->childCount(); ++i)
+                visible += !tree->topLevelItem(g)->child(i)->isHidden();
+        QVERIFY2(visible >= 2 && visible < 10, qPrintable(QString::number(visible)));
+    }
+
+    void ownPresets()
+    {
+        const QString file = m_out.filePath(QStringLiteral("presets.json"));
+        XvOutputSettings s = XvCatalog::preset("dvd-pal")->settings;
+        s.video.options = "a=b:c=\"ü\"";
+        {
+            PresetStore store(file);
+            QVERIFY(store.save(QStringLiteral("Täst"), s) && store.save(QStringLiteral("Other"), {}));
+        }
+        PresetStore store(file);
+        QCOMPARE(store.presets().size(), size_t(2));
+        QVERIFY(store.presets()[0].settings == s);
+        store.remove(QStringLiteral("user:Täst"));
+        QCOMPARE(PresetStore(file).presets().size(), size_t(1));
+    }
+
+    void stopping()
+    {
+        add({QStringLiteral("long.mp4"), QStringLiteral("a.mp4")});
+        XvOutputSettings slow = XvCatalog::preset("mp4-h264")->settings;
+        slow.video.speed = "placebo";
+        m_window->encodingPanel()->setSettings(slow);
+        emit m_window->encodingPanel()->changed(slow);
+        QSignalSpy finished(m_window->runner(), &JobRunner::finished);
+        m_window->start();
+        QTRY_COMPARE(source(0).state, Source::State::Running);
+        QTest::qWait(700);
+        shot(QStringLiteral("running"));
+        m_window->runner()->cancel();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() == 1, 15000);
+        QCOMPARE(source(0).state, Source::State::Cancelled);
+        QCOMPARE(source(1).state, Source::State::Cancelled);
+        // Closing must not hang, neither in the middle of the work nor while a server is silent
+        m_window->start();
+        QTRY_COMPARE(source(0).state, Source::State::Running);
+        m_window.reset();
+
+        QTcpServer silent;
+        QVERIFY(silent.listen(QHostAddress::LocalHost));
+        init();
+        m_window->addFiles({QStringLiteral("http://127.0.0.1:%1/a.mp4").arg(silent.serverPort())});
+        QTest::qWait(500);
+        QElapsedTimer timer;
+        timer.start();
+        m_window.reset();
+        QVERIFY2(timer.elapsed() < 5000, qPrintable(QString::number(timer.elapsed())));
+    }
+};
+
+QTEST_MAIN(TestApp)
+#include "test_app.moc"

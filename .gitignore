@@ -1,0 +1,10 @@
+/build*/
+/deps/
+/dist/
+/out/
+/.vscode/
+/.vs/
+/.idea/
+/CMakeUserPresets.json
+*.user
+/vs/local.props

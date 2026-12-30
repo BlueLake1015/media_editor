@@ -1,0 +1,62 @@
+﻿
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 18
+VisualStudioVersion = 18.12.12405.243
+MinimumVisualStudioVersion = 17.0.31903.59
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "XvMediaEditor", "vs\XvMediaEditor.vcxproj", "{6550000B-44DC-506D-90F0-ADB789AA4606}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "XvMediaEditorUi", "vs\XvMediaEditorUi.vcxproj", "{20996117-23E2-582E-BE1A-F6DC196235EC}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "XvMedia", "vs\XvMedia.vcxproj", "{213DA3CE-CA74-5CC8-AD33-E8FBC0155C98}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "test_media", "vs\test_media.vcxproj", "{2A9F8611-BEE6-5D38-95DD-4A410898B715}"
+EndProject
+Project("{8BC9CEB8-8B4A-11D0-8D11-00A0C91BC942}") = "test_app", "vs\test_app.vcxproj", "{6E853716-6E6A-59B0-BD26-F34040D07029}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Tests", "Tests", "{65639739-2735-5924-A484-94D75F6715F5}"
+EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "Settings", "Settings", "{3AF24D81-E49D-51AA-BBDF-F69F8AA52FB1}"
+	ProjectSection(SolutionItems) = preProject
+		README.md = README.md
+		vs\XvMediaEditor.props = vs\XvMediaEditor.props
+		vs\XvMediaEditor.targets = vs\XvMediaEditor.targets
+	EndProjectSection
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6550000B-44DC-506D-90F0-ADB789AA4606}.Debug|x64.ActiveCfg = Debug|x64
+		{6550000B-44DC-506D-90F0-ADB789AA4606}.Debug|x64.Build.0 = Debug|x64
+		{6550000B-44DC-506D-90F0-ADB789AA4606}.Release|x64.ActiveCfg = Release|x64
+		{6550000B-44DC-506D-90F0-ADB789AA4606}.Release|x64.Build.0 = Release|x64
+		{20996117-23E2-582E-BE1A-F6DC196235EC}.Debug|x64.ActiveCfg = Debug|x64
+		{20996117-23E2-582E-BE1A-F6DC196235EC}.Debug|x64.Build.0 = Debug|x64
+		{20996117-23E2-582E-BE1A-F6DC196235EC}.Release|x64.ActiveCfg = Release|x64
+		{20996117-23E2-582E-BE1A-F6DC196235EC}.Release|x64.Build.0 = Release|x64
+		{213DA3CE-CA74-5CC8-AD33-E8FBC0155C98}.Debug|x64.ActiveCfg = Debug|x64
+		{213DA3CE-CA74-5CC8-AD33-E8FBC0155C98}.Debug|x64.Build.0 = Debug|x64
+		{213DA3CE-CA74-5CC8-AD33-E8FBC0155C98}.Release|x64.ActiveCfg = Release|x64
+		{213DA3CE-CA74-5CC8-AD33-E8FBC0155C98}.Release|x64.Build.0 = Release|x64
+		{2A9F8611-BEE6-5D38-95DD-4A410898B715}.Debug|x64.ActiveCfg = Debug|x64
+		{2A9F8611-BEE6-5D38-95DD-4A410898B715}.Debug|x64.Build.0 = Debug|x64
+		{2A9F8611-BEE6-5D38-95DD-4A410898B715}.Release|x64.ActiveCfg = Release|x64
+		{2A9F8611-BEE6-5D38-95DD-4A410898B715}.Release|x64.Build.0 = Release|x64
+		{6E853716-6E6A-59B0-BD26-F34040D07029}.Debug|x64.ActiveCfg = Debug|x64
+		{6E853716-6E6A-59B0-BD26-F34040D07029}.Debug|x64.Build.0 = Debug|x64
+		{6E853716-6E6A-59B0-BD26-F34040D07029}.Release|x64.ActiveCfg = Release|x64
+		{6E853716-6E6A-59B0-BD26-F34040D07029}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(NestedProjects) = preSolution
+		{2A9F8611-BEE6-5D38-95DD-4A410898B715} = {65639739-2735-5924-A484-94D75F6715F5}
+		{6E853716-6E6A-59B0-BD26-F34040D07029} = {65639739-2735-5924-A484-94D75F6715F5}
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {9F6866DF-0BE1-56F7-9973-00A5780A8AF6}
+	EndGlobalSection
+EndGlobal

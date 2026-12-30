@@ -1,0 +1,3 @@
+# Threads of libraries that are not instrumented
+called_from_lib:libx265
+called_from_lib:libSvtAv1Enc

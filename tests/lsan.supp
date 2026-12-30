@@ -1,0 +1,5 @@
+# The instance that libVLC keeps for the whole run, and what its plugins leave behind
+leak:libvlc
+leak:libvlccore
+leak:libfontconfig
+leak:libdbus
