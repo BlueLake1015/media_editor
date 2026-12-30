@@ -545,6 +545,10 @@ private:
     {
         VideoFormat &out = m_target.format;
         m_settings = fixedFormat(m_settings, av_q2d(m_source.frameRate));
+        if (m_container == "y4m" && m_settings.pixelFormat.empty() && isRgb(AVPixelFormat(frame->format)))
+            m_settings.pixelFormat = "yuv444p"; // it knows no RGB
+        if (m_container == "ico" && m_settings.pixelFormat.empty())
+            m_settings.pixelFormat = m_settings.encoder == "png" ? "rgba" : "bgra";
         out.format = choosePixelFormat(m_settings, AVPixelFormat(frame->format));
         int width = frame->width, height = frame->height;
         AVRational aspect = m_source.pixelAspect;

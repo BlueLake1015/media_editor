@@ -77,6 +77,9 @@ struct Cancelled {};
 
 std::string errorString(int err);
 [[noreturn]] void fail(const std::string &what, int err);
+// FFmpeg only logs why it does not like something. This keeps what it said in this thread.
+void forgetReason();
+[[noreturn]] void failWithReason(const std::string &what, int err);
 inline int check(int err, const std::string &what)
 {
     if (err < 0)

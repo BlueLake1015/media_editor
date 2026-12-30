@@ -75,9 +75,10 @@ void parseOptions(Dictionary &options, const std::string &text)
 
 void open(AVCodecContext *c, const AVCodec *codec, Dictionary &options)
 {
+    forgetReason();
     const int error = avcodec_open2(c, codec, &options.d);
     if (error < 0)
-        fail(std::string("The encoder ") + codec->name + " does not accept these settings", error);
+        failWithReason(std::string("The encoder ") + codec->name + " does not accept these settings", error);
     if (const std::string unknown = options.firstKey(); !unknown.empty())
         throw Error(std::string("The encoder ") + codec->name + " has no option \"" + unknown + "\"");
 }
@@ -96,13 +97,17 @@ PassLog::~PassLog()
 AVPixelFormat choosePixelFormat(const XvVideoSettings &settings, AVPixelFormat source)
 {
     const AVCodec *codec = findEncoder(settings.encoder, "video");
-    const std::vector<AVPixelFormat> list = inputFormats(settings.encoder, codec);
+    std::vector<AVPixelFormat> list = inputFormats(settings.encoder, codec);
     if (!settings.pixelFormat.empty()) {
         const AVPixelFormat f = av_get_pix_fmt(settings.pixelFormat.c_str());
         if (f == AV_PIX_FMT_NONE || (!list.empty() && !contains(list, f)))
             throw Error("The encoder " + settings.encoder + " does not support the pixel format " + settings.pixelFormat);
         return f;
     }
+    // Raw data of cameras and floating point only if there is nothing else
+    const auto special = [](AVPixelFormat f) { return av_pix_fmt_desc_get(f)->flags & (AV_PIX_FMT_FLAG_BAYER | AV_PIX_FMT_FLAG_FLOAT); };
+    if (!std::all_of(list.begin(), list.end(), special))
+        std::erase_if(list, special);
     const bool deep = bitDepth(source) > 8;
     std::vector<AVPixelFormat> wanted;
     const AVPixelFormat profile = formatOfProfile(settings.encoder, settings.profile);
@@ -349,8 +354,10 @@ AudioFormat chooseAudioFormat(const XvAudioSettings &settings, const AudioFormat
     std::vector<int> rates = sampleRates(codec);
     if (id == "wmav1" || id == "wmav2" || id.rfind("adpcm", 0) == 0)
         most = 2;
-    else if (id == "libopencore_amrnb")
+    else if (id == "libopencore_amrnb" || id == "g723_1" || id == "g726" || id == "g726le")
         most = 1, rates = {8000};
+    else if (id == "roq_dpcm")
+        most = 2, rates = {22050};
     else if (most == 0)
         most = 8;
     if (id == "libmp3lame" && container == "flv")
@@ -434,8 +441,9 @@ CodecContextPtr openAudioEncoder(const XvAudioSettings &s, const AudioFormat &fo
                 : format.channels == 1 ? nearest(kbps, {32, 48, 56, 64, 80, 96, 112, 128, 160, 192})
                                        : nearest(kbps, {64, 96, 112, 128, 160, 192, 224, 256, 320, 384});
         c->bit_rate = kbps * 1000LL;
-        if (s.encoder == "libopencore_amrnb")
-            c->bit_rate = 12200;
+        for (const auto &[id, rate] : {std::pair("libopencore_amrnb", 12200), std::pair("g723_1", 6300), std::pair("g726", 32000), std::pair("g726le", 32000)})
+            if (s.encoder == id)
+                c->bit_rate = rate;
     }
     parseOptions(options, s.options);
     open(c, codec, options);

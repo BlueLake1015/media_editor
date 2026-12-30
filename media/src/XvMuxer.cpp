@@ -151,9 +151,10 @@ void Muxer::begin()
     }
     if (c->nb_streams == 0)
         throw Error("Nothing in the source could be read");
+    forgetReason();
     const int error = avformat_write_header(c, &m_options.d);
     if (error < 0)
-        fail(std::string("The container ") + c->oformat->name + " does not accept these tracks", error);
+        failWithReason(std::string("The container ") + c->oformat->name + " does not accept these tracks", error);
     if (const std::string unknown = m_options.firstKey(); !unknown.empty())
         throw Error(std::string("The container ") + c->oformat->name + " has no option \"" + unknown + "\"");
     m_started = true;

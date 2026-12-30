@@ -3,7 +3,7 @@
 # The brightness of most clips tells the number of the frame: 16 + number % 200.
 set -euo pipefail
 dir=$1 ffmpeg=$2
-version=8
+version=9
 [ -f "$dir/done-$version" ] && exit 0
 rm -rf "$dir" && mkdir -p "$dir/umlaut äöü 100%" && cd "$dir"
 ff() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -53,6 +53,8 @@ ff -i a.mp4 -an -c copy -bsf:v setts=duration=1 undated.mkv
 ff -i a.mp4 -an -c:v vc2 -b:v 40M -f dirac untimed.drc
 ff -i colours.mkv -vf zscale=min=170m:m=ycgco -c:v libx264 -qp 0 -pix_fmt yuv444p ycgco.mp4
 ff -i colours.mkv -c:v prores -frames:v 1 reserved.mov
+ff -i a.mp4 -an -frames:v 1 -vf negate -c:v pbm blackwhite.pbm
+ff -i a.mp4 -an -frames:v 1 -vf format=gbrpf32le -c:v exr float.exr
 frame=$(LC_ALL=C grep -abo icpf reserved.mov | head -1 | cut -d: -f1)
 printf '\3\3' | dd of=reserved.mov bs=1 seek=$((frame + 18)) conv=notrunc status=none
 head -c 30000 /dev/urandom > broken.mp4

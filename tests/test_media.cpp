@@ -13,6 +13,7 @@ extern "C" {
 }
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -844,6 +845,34 @@ static void testOdd()
     }
 }
 
+// Codecs that only know certain sizes and sample rates, and sources with unusual pictures
+static void testOld()
+{
+    const std::vector<std::array<const char *, 3>> list = {{"mkv", "h261", "none"}, {"rm", "rv10", "none"}, {"rm", "rv20", "none"}, {"roq", "roqvideo", "roq_dpcm"},
+                                                           {"wav", "none", "g726"}, {"wav", "none", "g723_1"}, {"y4m", "rawvideo", "none"}};
+    for (const auto &[container, video, audio] : list) {
+        XvOutputSettings o;
+        o.container = container;
+        o.video.encoder = video;
+        o.audio.encoder = audio;
+        const Decoded d = convert(job({"b.mp4"}, o, std::string(video) + audio + "." + XvCatalog::extension(o)));
+        if (o.video.encoder != XvNone)
+            CHECK(near(double(d.times.size()), 50, 11), "%s: %zu pictures", video, d.times.size());
+        else
+            CHECK(near(double(d.sound.size()) / std::max(1, d.rate), 2, 0.15) && loudness(d, 0.5, 1.5) > 0.01, "%s: sound", audio);
+    }
+    for (const char *name : {"blackwhite.pbm", "float.exr"}) {
+        const Decoded d = convert(job({name}, lossless(), std::string(name) + ".mkv"));
+        CHECK(d.times.size() == 1 && d.width == 320, "%s: %zu pictures", name, d.times.size());
+    }
+    // The reason is told, not only that it failed
+    XvOutputSettings o;
+    o.container = "ico";
+    o.video.encoder = "png";
+    o.audio.encoder = XvNone;
+    CHECK(!run(job({"a.mp4"}, o, "large.ico")) && lastError.find("256") != std::string::npos, "%s", lastError.c_str());
+}
+
 static void testErrors()
 {
     CHECK(!run(job({"nothing.mp4"}, lossless(), "e.mkv")) && !lastError.empty(), "missing");
@@ -938,7 +967,7 @@ int main(int argc, char **argv)
         {"probe", testProbe},     {"presets", testPresets}, {"copy", testCopy},   {"tracks", testTracks},   {"crop", testCrop},
         {"resize", testResize},   {"logo", testLogo},       {"deinterlace", testDeinterlace},       {"join", testJoin},   {"sync", testSync},       {"combine", testCombine},
         {"rates", testRates},     {"audio", testAudio},     {"hdr", testHdr},     {"vlc", testVlc},         {"preview", testPreview},
-        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
+        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
         {"matrix2", [] { testMatrix(2, 4); }}, {"matrix3", [] { testMatrix(3, 4); }},
         {"bitrate_libx264", [] { testBitrate("libx264"); }}, {"bitrate_libx265", [] { testBitrate("libx265"); }},
         {"bitrate_libvpx-vp9", [] { testBitrate("libvpx-vp9"); }}, {"bitrate_mpeg4", [] { testBitrate("mpeg4"); }},

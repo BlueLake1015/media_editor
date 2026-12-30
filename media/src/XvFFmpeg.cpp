@@ -6,6 +6,7 @@
 #include <cstring>
 #include <mutex>
 #include <new>
+#include <utility>
 
 namespace xv {
 
@@ -57,8 +58,30 @@ void log(LogLevel level, const std::string &message)
     std::fprintf(stderr, "[xv %s] %s\n", names[int(level)], message.c_str());
 }
 
+static thread_local std::string reason;
+
+void forgetReason() { reason.clear(); }
+
+void failWithReason(const std::string &what, int err)
+{
+    const std::string why = std::exchange(reason, {});
+    if (why.empty() || err == AVERROR_EXIT)
+        fail(what, err);
+    throw Error(what + ": " + why);
+}
+
 static void ffmpegLog(void *context, int level, const char *format, va_list args)
 {
+    if (level <= AV_LOG_ERROR) {
+        int start = 1;
+        char line[512];
+        va_list again;
+        va_copy(again, args);
+        av_log_format_line(nullptr, level, format, again, line, sizeof line, &start);
+        va_end(again);
+        reason = line;
+        reason.erase(reason.find_last_not_of(" \r\n.") + 1);
+    }
     // Damaged packets are errors for FFmpeg; failures of a job are reported by the job
     const LogLevel mapped = level <= AV_LOG_FATAL ? LogLevel::Error
         : level <= AV_LOG_WARNING                 ? LogLevel::Info

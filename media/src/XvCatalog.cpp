@@ -117,6 +117,10 @@ static const std::vector<XvEncoderInfo> &allEncoders()
                 continue;
             // Not for files, or only for frames in the memory of a graphics card
             const std::string name = codec->name;
+#ifndef _WIN32
+            if (name == "libxavs2") // crashes in the builds for Linux, also in the ffmpeg program
+                continue;
+#endif
             if (name == "wrapped_avframe" || name == "vnull" || name == "anull" || name.find("_vulkan") != std::string::npos
                 || name.find("_v4l2m2m") != std::string::npos || name.find("_d3d12va") != std::string::npos)
                 continue;
@@ -166,7 +170,7 @@ static const std::vector<XvContainerInfo> &allContainers()
             c.extension = split(f->extensions).front();
             c.label = std::string(f->long_name ? f->long_name : f->name) + " (." + c.extension + ")";
             for (const auto &[codec, names] : {std::pair(f->video_codec, &c.videoEncoders), std::pair(f->audio_codec, &c.audioEncoders)})
-                if (const AVCodec *e = codec != AV_CODEC_ID_NONE ? avcodec_find_encoder(codec) : nullptr)
+                if (const AVCodec *e = codec != AV_CODEC_ID_NONE ? avcodec_find_encoder(codec) : nullptr; e && XvCatalog::encoder(e->name))
                     names->push_back(e->name);
             c.video = !c.videoEncoders.empty();
             c.audio = !c.audioEncoders.empty();

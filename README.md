@@ -12,7 +12,7 @@ and Qt 6.
 
 | | |
 |---|---|
-| **Convert** | Any source into any container and codec. 57 presets for the usual purposes (web, editing, DVD, Blu-ray, broadcast, archive, old devices, GIF, audio), 38 containers with the codecs that belong in them, and with *Also show rare formats and codecs* everything else that FFmpeg writes. Containers can also be changed without encoding again. |
+| **Convert** | Any source into any container and codec. 57 presets for the usual purposes (web, editing, DVD, Blu-ray, broadcast, archive, old devices, GIF, audio), 39 containers with the codecs that belong in them, and with *Also show rare formats and codecs* everything else that FFmpeg writes. Containers can also be changed without encoding again. |
 | **Edit** | Crop with the mouse or in pixels, resize (keep shape, black borders, fill, stretch), logo with position, size and opacity. The preview is made by the same filters as the file. |
 | **Merge** | *Join*: one after another, even if size, frame rate, codec or channels differ. *Combine*: the video of one file with the sound or subtitles of others. |
 | **Encoding** | Quality or bit rate, two passes, speed, tune, profile, level, pixel format, GOP, B-frames, peak rate, frame rate, sample rate, channels, and every option of the encoder as `name=value`. Own presets can be saved. |

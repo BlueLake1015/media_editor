@@ -51,6 +51,8 @@ Geometry planPicture(int width, int height, double pixelAspect, const XvEdit &ed
         alignX = 16; // of the encoder
     else if (video.encoder == "libkvazaar")
         alignX = alignY = 8;
+    else if (video.encoder == "rv10" || video.encoder == "rv20" || video.encoder == "roqvideo")
+        alignX = alignY = 16;
     XvSize size = edit.size.isSet() ? edit.size : video.size;
     if (video.displayAspect > 0 && edit.size.isSet()) // the size of a DVD is fixed, only the fit can change
         size = {video.size.width, video.size.height, edit.size.fit, true};
@@ -98,6 +100,9 @@ XvVideoSettings fixedFormat(XvVideoSettings s, double sourceRate)
         return s.size.fit != XvFit::Fit && std::find(sizes.begin(), sizes.end(), std::pair(s.size.width, s.size.height)) != sizes.end();
     };
     if (s.encoder == "h263" && !isSize({{128, 96}, {176, 144}, {352, 288}, {704, 576}, {1408, 1152}})) {
+        s.size = {352, 288, XvFit::Pad, true};
+        s.displayAspect = 4.0 / 3;
+    } else if (s.encoder == "h261" && !isSize({{176, 144}, {352, 288}})) {
         s.size = {352, 288, XvFit::Pad, true};
         s.displayAspect = 4.0 / 3;
     } else if (s.encoder == "dvvideo" && !isSize({{720, 576}, {720, 480}})) {
