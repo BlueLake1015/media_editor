@@ -84,18 +84,41 @@ void Muxer::setMetadata(const AVDictionary *metadata)
 
 void Muxer::addChapter(double start, double end, const std::string &title)
 {
-    auto *chapter = static_cast<AVChapter *>(av_mallocz(sizeof(AVChapter)));
-    auto **list = static_cast<AVChapter **>(av_realloc_array(m_format->chapters, m_format->nb_chapters + 1, sizeof(AVChapter *)));
-    if (!chapter || !list)
-        throw std::bad_alloc();
-    chapter->id = int64_t(m_format->nb_chapters) + 1;
-    chapter->time_base = {1, 1000};
-    chapter->start = std::llround(start * 1000);
-    chapter->end = std::llround(end * 1000);
-    if (!title.empty())
-        av_dict_set(&chapter->metadata, "title", title.c_str(), 0);
-    m_format->chapters = list;
-    list[m_format->nb_chapters++] = chapter;
+    m_chapters.push_back({std::llround(start * 1000), std::llround(end * 1000), title});
+}
+
+void Muxer::endChapters(double seconds)
+{
+    const int64_t end = std::llround(seconds * 1000);
+    std::erase_if(m_chapters, [&](const Chapter &c) { return c.start >= end; });
+    for (Chapter &c : m_chapters)
+        c.end = std::min(c.end, end);
+}
+
+void Muxer::writeChapters()
+{
+    for (const Chapter &c : m_chapters) {
+        auto *chapter = static_cast<AVChapter *>(av_mallocz(sizeof(AVChapter)));
+        auto **list = static_cast<AVChapter **>(av_realloc_array(m_format->chapters, m_format->nb_chapters + 1, sizeof(AVChapter *)));
+        if (!chapter || !list)
+            throw std::bad_alloc();
+        chapter->id = int64_t(m_format->nb_chapters) + 1;
+        chapter->time_base = {1, 1000};
+        chapter->start = c.start;
+        chapter->end = c.end;
+        if (!c.title.empty())
+            av_dict_set(&chapter->metadata, "title", c.title.c_str(), 0);
+        m_format->chapters = list;
+        list[m_format->nb_chapters++] = chapter;
+    }
+    m_chapters.clear();
+}
+
+// These can also write them at the end, when it is known how long the file has become
+bool Muxer::chaptersAtEnd() const
+{
+    const std::string name = m_format->oformat->name;
+    return name == "mp4" || name == "mov" || name == "ipod" || name == "matroska" || name == "webm";
 }
 
 void Muxer::describe(int stream, const Description &description)
@@ -151,6 +174,8 @@ void Muxer::begin()
     }
     if (c->nb_streams == 0)
         throw Error("Nothing in the source could be read");
+    if (!chaptersAtEnd())
+        writeChapters();
     forgetReason();
     const int error = avformat_write_header(c, &m_options.d);
     if (error < 0)
@@ -199,6 +224,7 @@ void Muxer::finish()
     std::lock_guard lock(m_mutex);
     if (!m_started)
         throw Error("Nothing in the source could be read");
+    writeChapters();
     check(av_write_trailer(m_format.get()), "Cannot write " + m_path);
     if (m_open) {
         m_open = false;

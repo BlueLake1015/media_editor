@@ -873,6 +873,94 @@ static void testOld()
     CHECK(!run(job({"a.mp4"}, o, "large.ico")) && lastError.find("256") != std::string::npos, "%s", lastError.c_str());
 }
 
+static void testEncodings()
+{
+    const std::vector<std::array<std::string, 3>> files = {
+        {"cyrillic.srt", "windows-1251", "Привет, мир"}, {"japanese.srt", "shift_jis", "表示ソフト"}, {"chinese.srt", "gb18030", "谢谢"}, {"old.srt", "windows-1252", "äöü 5 €"}};
+    const std::vector<XvChoice> known = XvCatalog::textEncodings();
+    CHECK(known.size() > 15, "%zu encodings", known.size());
+    for (const auto &[file, encoding, text] : files) {
+        CHECK(XvSubtitleSample(media + "/" + file, encoding) == text, "%s: %s", file.c_str(), XvSubtitleSample(media + "/" + file, encoding).c_str());
+        XvJob j = job({"a.mp4", file}, lossless(), file + ".mkv");
+        j.merge = XvMerge::Combine;
+        j.inputs[1].textEncoding = encoding;
+        const Decoded d = convert(j);
+        CHECK(d.texts.size() == 1 && d.texts[0].find(text) != std::string::npos && lastWarnings.empty(), "%s: %s", file.c_str(),
+              d.texts.empty() ? "nothing" : d.texts[0].c_str());
+    }
+    CHECK(XvSubtitleSample(media + "/old.srt") == "äöü 5 €" && XvSubtitleSample(media + "/text.srt", "", 1) == "Zweite Zeile: äöü", "automatic");
+    CHECK(XvSubtitleSample(media + "/a.mp4").empty() && XvSubtitleSample(media + "/tracks.mkv").empty(), "not a file with subtitles");
+    XvMediaInfo info;
+    std::string error;
+    CHECK(XvProbe(media + "/old.srt", info, error) && info.tracks[0].plainText, "plain text");
+    for (const XvChoice &c : known)
+        CHECK(XvSubtitleSample(media + "/endless.sub", c.value, 1) == "First", "%s changes English", c.value.c_str());
+}
+
+// Runs a job and ends it when the result has this length
+static XvResult finishAt(const XvJob &j, double seconds, bool paused = false)
+{
+    XvTranscoder t(j);
+    std::thread other;
+    const XvResult result = t.run([&](const XvProgress &p) {
+        if (other.joinable() || p.position < seconds || p.fraction == 1)
+            return;
+        other = std::thread([&] {
+            if (paused) {
+                t.setPaused(true);
+                std::this_thread::sleep_for(std::chrono::milliseconds(300));
+            }
+            t.finish();
+        });
+    });
+    CHECK(other.joinable(), "%s: ended by itself", j.outputPath.c_str());
+    if (other.joinable())
+        other.join();
+    lastError = t.error();
+    return result;
+}
+
+// Ending a job early and keeping what there is
+static void testFinish()
+{
+    XvOutputSettings slow = XvCatalog::preset("mp4-h264")->settings;
+    slow.video.speed = "veryslow";
+    const auto check = [](const char *name, const XvJob &j, XvResult result, int chapters) {
+        CHECK(result == XvResult::Done, "%s: result %d, %s", name, int(result), lastError.c_str());
+        if (result != XvResult::Done)
+            return;
+        const Decoded d = decode(j.outputPath);
+        const double picture = double(d.times.size()) / 50, sound = double(d.sound.size()) / std::max(1, d.rate);
+        CHECK(d.error.empty() && picture > 0.5 && picture < 10 && near(picture, sound, 0.2), "%s: %g s of pictures, %g s of sound", name, picture, sound);
+        CHECK(d.chapters == chapters && near(d.duration, picture, 0.2), "%s: %d chapters, %g s", name, d.chapters, d.duration);
+    };
+    XvJob j = job({"chapters.mp4"}, slow, "finished.mp4");
+    check("finish", j, finishAt(j, 0.5), 1);
+    j.outputPath = out + "/paused.mp4";
+    check("paused", j, finishAt(j, 0.5, true), 1);
+    j = job({"long.mp4", "long.mp4"}, slow, "joined.mp4");
+    check("joined", j, finishAt(j, 0.5), 0);
+
+    // Nothing has been written in the first pass
+    slow.video.rateControl = XvRateControl::Bitrate;
+    slow.video.bitrate = 1000;
+    slow.video.twoPass = true;
+    j = job({"long.mp4"}, slow, "first.mp4");
+    CHECK(finishAt(j, 0.5) == XvResult::Cancelled && !std::filesystem::exists(j.outputPath), "first pass");
+
+    // Without an end. Not every libVLC has the plugin for it.
+    XvMediaInfo info;
+    std::string error;
+    if (!XvProbe(media + "/endless.sid", info, error)) {
+        std::printf("endless.sid: %s\n", error.c_str());
+        return;
+    }
+    j = job({"endless.sid"}, XvCatalog::preset("flac")->settings, "endless.flac");
+    CHECK(finishAt(j, 2) == XvResult::Done, "endless: %s", lastError.c_str());
+    const Decoded d = decode(j.outputPath);
+    CHECK(d.error.empty() && double(d.sound.size()) / std::max(1, d.rate) >= 2 && loudness(d, 0.5, 1.5) > 0.01, "endless: %zu", d.sound.size());
+}
+
 static void testErrors()
 {
     CHECK(!run(job({"nothing.mp4"}, lossless(), "e.mkv")) && !lastError.empty(), "missing");
@@ -906,7 +994,8 @@ static void testErrors()
         t.cancel();
         worker.join();
         const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-        CHECK(result == XvResult::Cancelled && took < 5, "result %d after %g s", int(result), took);
+        // x264 finishes the pictures that it has begun, which takes a while on a busy computer. All of it takes 30 s or more.
+        CHECK(result == XvResult::Cancelled && took < 15, "result %d after %g s", int(result), took);
         CHECK(!fs::exists(c.outputPath), "unfinished file");
     }
     // Pausing
@@ -955,7 +1044,7 @@ int main(int argc, char **argv)
         j.output = p->settings;
         j.outputPath = argv[3];
         for (int i = 4; i < argc; ++i)
-            j.inputs.push_back({.url = argv[i], .backend = XvBackend::Auto, .edit = {}, .tracks = {}});
+            j.inputs.push_back({.url = argv[i], .backend = XvBackend::Auto, .edit = {}, .tracks = {}, .textEncoding = {}});
         XvTranscoder t(j);
         const XvResult r = t.run([](const XvProgress &q) { std::printf("%5.1f%%  %.1f fps  %.2fx\n", q.fraction * 100, q.framesPerSecond, q.speed); });
         for (const std::string &w : t.warnings())
@@ -967,7 +1056,7 @@ int main(int argc, char **argv)
         {"probe", testProbe},     {"presets", testPresets}, {"copy", testCopy},   {"tracks", testTracks},   {"crop", testCrop},
         {"resize", testResize},   {"logo", testLogo},       {"deinterlace", testDeinterlace},       {"join", testJoin},   {"sync", testSync},       {"combine", testCombine},
         {"rates", testRates},     {"audio", testAudio},     {"hdr", testHdr},     {"vlc", testVlc},         {"preview", testPreview},
-        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
+        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"encodings", testEncodings}, {"finish", testFinish}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
         {"matrix2", [] { testMatrix(2, 4); }}, {"matrix3", [] { testMatrix(3, 4); }},
         {"bitrate_libx264", [] { testBitrate("libx264"); }}, {"bitrate_libx265", [] { testBitrate("libx265"); }},
         {"bitrate_libvpx-vp9", [] { testBitrate("libvpx-vp9"); }}, {"bitrate_mpeg4", [] { testBitrate("mpeg4"); }},

@@ -3,7 +3,7 @@
 # The brightness of most clips tells the number of the frame: 16 + number % 200.
 set -euo pipefail
 dir=$1 ffmpeg=$2
-version=9
+version=10
 [ -f "$dir/done-$version" ] && exit 0
 rm -rf "$dir" && mkdir -p "$dir/umlaut äöü 100%" && cd "$dir"
 ff() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -35,6 +35,10 @@ ff -f lavfi -i "color=gray:s=320x180:r=25:d=1,format=yuv420p10le" -c:v libx265 -
 printf '1\n00:00:00,500 --> 00:00:01,500\nHello <i>world</i>\n\n2\n00:00:02,000 --> 00:00:03,000\nZweite Zeile: äöü\n' > text.srt
 # In Windows-1252, and with a last line without an end
 printf '1\n00:00:00,500 --> 00:00:01,500\n\344\366\374 5 \200\n' > old.srt
+text() { printf '1\n00:00:00,500 --> 00:00:01,500\n%s\n' "$1" | iconv -f UTF-8 -t "$2"; }
+text 'Привет, мир' CP1251 > cyrillic.srt
+text '表示ソフト' CP932 > japanese.srt # its second bytes are backslashes
+text '谢谢' GBK > chinese.srt           # looks like UTF-8
 printf '{10}{30}First\n{35}{45}Second\n{50}{}Last\n' > endless.sub
 wait
 cp a.mp4 "umlaut äöü 100%/clip #1.mp4"
@@ -57,6 +61,12 @@ ff -i a.mp4 -an -frames:v 1 -vf negate -c:v pbm blackwhite.pbm
 ff -i a.mp4 -an -frames:v 1 -vf format=gbrpf32le -c:v exr float.exr
 frame=$(LC_ALL=C grep -abo icpf reserved.mov | head -1 | cut -d: -f1)
 printf '\3\3' | dd of=reserved.mov bs=1 seek=$((frame + 18)) conv=notrunc status=none
+printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1\nSTART=0\nEND=10\ntitle=One\n[CHAPTER]\nTIMEBASE=1/1\nSTART=10\nEND=20\ntitle=Two\n' > long.txt
+ff -i long.mp4 -i long.txt -map_metadata 1 -c copy chapters.mp4
+ff -i a.mp4 -map 0 -c copy live.ts # is sent again and again by the server in test_app
+# Music of a C64, which never ends: a program that starts a tone
+{ printf 'PSID\0\2\0\174\0\0\020\0\020\031\0\1\0\1\0\0\0\0'; head -c 102 /dev/zero; printf '\0\020'
+  printf '\251\017\215\030\324\251\0\215\005\324\251\360\215\006\324\251\034\215\001\324\251\021\215\004\324\140\140'; } > endless.sid
 head -c 30000 /dev/urandom > broken.mp4
 zip -q0 archive.zip a.mp4 b.mp4
 printf '#EXTM3U\na.mp4\nb.mp4\n' > list.m3u

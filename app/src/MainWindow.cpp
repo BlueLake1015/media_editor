@@ -43,7 +43,7 @@ MainWindow::MainWindow(QWidget *parent)
     : QMainWindow(parent), m_model(new SourceModel(this)), m_list(new SourceView(m_model)), m_loader(new MediaLoader(this)), m_preview(new PreviewPanel),
       m_presets(new PresetPanel), m_encoding(new EncodingPanel), m_edit(new EditPanel), m_tracks(new TracksPanel), m_tabs(new QTabWidget),
       m_runner(new JobRunner(this)), m_mode(new QComboBox), m_folder(new QLineEdit), m_format(new QLabel), m_status(new QLabel), m_progress(new QProgressBar),
-      m_start(new QPushButton(tr("Start"))), m_pause(new QPushButton(tr("Pause"))), m_cancel(new QPushButton(tr("Cancel")))
+      m_start(new QPushButton(tr("Start"))), m_pause(new QPushButton(tr("Pause"))), m_finish(new QPushButton(tr("Stop and save"))), m_cancel(new QPushButton(tr("Cancel")))
 {
     setWindowTitle(QStringLiteral("XvMediaEditor"));
     setAcceptDrops(true);
@@ -179,6 +179,13 @@ MainWindow::MainWindow(QWidget *parent)
         if (tracks.empty()) // nothing was left: shows what is used now
             m_tracks->setSource(m_model->find(m_current));
     });
+    connect(m_tracks, &TracksPanel::encodingChanged, this, [this](const QString &encoding, bool everywhere) {
+        for (const Source &s : QList<Source>(m_model->sources()))
+            if (everywhere || s.id == m_current)
+                m_model->change(s.id, [&](Source &x) { x.textEncoding = encoding; });
+        if (everywhere)
+            m_status->setText(tr("The subtitles of all files are read in this encoding now."));
+    });
 
     // Conversion
     connect(m_runner, &JobRunner::taskStarted, this, [this](const QList<int> &ids) {
@@ -203,6 +210,7 @@ MainWindow::MainWindow(QWidget *parent)
     connect(m_runner, &JobRunner::progress, this, [this](double fraction, const QString &text) {
         m_progress->setRange(0, fraction < 0 ? 0 : 1000);
         m_progress->setValue(int(fraction * 1000));
+        m_finish->setEnabled(m_runner->canFinish());
         m_status->setText(text);
     });
     connect(m_runner, &JobRunner::finished, this, &MainWindow::showResultMessage);
@@ -286,6 +294,8 @@ QWidget *MainWindow::buildBottom()
     browse->setIcon(icon(Icon::Folder));
     browse->setToolTip(tr("Choose the folder for the results"));
     m_start->setObjectName(QStringLiteral("primary"));
+    m_finish->setToolTip(tr("Ends the current file here and keeps what has been converted so far. This is how live streams are recorded."));
+    m_cancel->setToolTip(tr("Stops everything and deletes the unfinished file"));
     m_progress->setTextVisible(false);
     m_progress->setRange(0, 1000);
     m_progress->setFixedHeight(6);
@@ -303,6 +313,7 @@ QWidget *MainWindow::buildBottom()
     first->addWidget(browse);
     first->addSpacing(12);
     first->addWidget(m_pause);
+    first->addWidget(m_finish);
     first->addWidget(m_cancel);
     first->addWidget(m_start);
     auto *second = new QHBoxLayout;
@@ -328,6 +339,11 @@ QWidget *MainWindow::buildBottom()
     connect(m_pause, &QPushButton::clicked, this, [this] {
         m_runner->setPaused(!m_runner->isPaused());
         m_status->setText(m_runner->isPaused() ? tr("Paused") : QString());
+        updateActions();
+    });
+    connect(m_finish, &QPushButton::clicked, this, [this] {
+        m_status->setText(tr("Saving…"));
+        m_runner->finish();
         updateActions();
     });
     connect(m_cancel, &QPushButton::clicked, this, [this] {
@@ -395,6 +411,8 @@ void MainWindow::updateActions()
     m_start->setToolTip(m_start->isEnabled() || running ? QString() : m_mode->currentData().toInt() == Separate ? tr("Add files first") : tr("At least two files are needed"));
     m_pause->setVisible(running);
     m_pause->setText(m_runner->isPaused() ? tr("Go on") : tr("Pause"));
+    m_finish->setVisible(running);
+    m_finish->setEnabled(m_runner->canFinish());
     m_cancel->setVisible(running);
     m_start->setVisible(!running);
     m_mode->setEnabled(!running);
@@ -461,6 +479,7 @@ std::vector<Task> MainWindow::makeTasks(QString &error, bool createFolders)
         input.backend = s.info.backend; // finding out again would only take time
         input.edit = s.edit;
         input.tracks = s.tracks;
+        input.textEncoding = s.textEncoding.toStdString();
         return input;
     };
     if (const QString folder = m_folder->text().trimmed(); !folder.isEmpty() && !QDir().mkpath(folder)) {

@@ -70,6 +70,9 @@ XV_API std::string extension(const XvOutputSettings &settings);
 XV_API const std::vector<XvPreset> &presets();
 XV_API const XvPreset *preset(const std::string &id);
 
+// For subtitles that are not in UTF-8: {"windows-1251", "Cyrillic (Windows-1251)"}, ...
+XV_API std::vector<XvChoice> textEncodings();
+
 // "FFmpeg 9.1, libVLC 3.0.24"
 XV_API std::string versions();
 

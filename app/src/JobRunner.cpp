@@ -84,6 +84,7 @@ void JobRunner::onProgress(int index, const XvProgress &p)
     if (r.ended)
         return;
     r.fraction = std::max(r.fraction, p.fraction);
+    r.writing = p.pass == p.passes && p.position > 0;
     emit taskProgress(m_tasks[size_t(index)].sources, r.fraction);
 
     double all = 0, done = 0;
@@ -93,10 +94,14 @@ void JobRunner::onProgress(int index, const XvProgress &p)
         done += weight * (m_running[i].ended ? 1 : std::clamp(m_running[i].fraction, 0.0, 1.0));
     }
     QStringList facts;
+    if (r.finishing)
+        facts << tr("Saving");
     if (m_tasks.size() > 1)
         facts << tr("File %1 of %2").arg(std::min(int(m_tasks.size()), m_done + m_failed + 1)).arg(m_tasks.size());
     if (p.passes > 1)
         facts << tr("pass %1 of %2").arg(p.pass).arg(p.passes);
+    if (p.fraction < 0 && p.position > 0) // a live stream or something else without a known end
+        facts << formatTime(p.position);
     if (p.framesPerSecond > 0)
         facts << tr("%1 fps").arg(p.framesPerSecond, 0, 'f', p.framesPerSecond < 10 ? 1 : 0);
     if (p.speed > 0)
@@ -155,6 +160,22 @@ void JobRunner::setPaused(bool paused)
     for (Running &r : m_running)
         if (r.transcoder)
             r.transcoder->setPaused(paused);
+}
+
+bool JobRunner::canFinish() const
+{
+    return std::any_of(m_running.begin(), m_running.end(), [](const Running &r) { return r.active && r.writing && !r.finishing; });
+}
+
+void JobRunner::finish()
+{
+    if (m_paused)
+        setPaused(false);
+    for (Running &r : m_running)
+        if (r.active && r.writing) {
+            r.finishing = true;
+            r.transcoder->finish();
+        }
 }
 
 void JobRunner::cancel()

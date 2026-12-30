@@ -19,6 +19,7 @@ struct Source {
     QImage thumbnail;
     XvEdit edit;
     std::vector<int> tracks; // empty: chosen automatically
+    QString textEncoding;    // of subtitles, see XvInput
     double progress = 0;
     QString message; // error, warning or result
     QString output;  // the finished file

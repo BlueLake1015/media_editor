@@ -10,6 +10,8 @@ struct XvInput {
     XvBackend backend = XvBackend::Auto;
     XvEdit edit;
     std::vector<int> tracks; // XvTrack::index; empty: the best video, all audio and subtitle tracks
+    // Of its subtitles, from XvCatalog::textEncodings(). Empty: UTF-8, and Windows-1252 for what is not UTF-8
+    std::string textEncoding;
 };
 
 enum class XvMerge {
@@ -50,6 +52,10 @@ public:
     // From any thread
     void cancel();
     void setPaused(bool paused);
+    // Ends the sources here, as if they were over: run() completes the file with what there is and
+    // returns Done. This is how a live stream is recorded. Like cancel() as long as there is nothing to
+    // keep, which includes the first of two passes.
+    void finish();
 
     // After run()
     std::string error() const;

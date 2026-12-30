@@ -43,6 +43,8 @@ struct Clip {
 // Shared by all threads of a job
 struct Shared {
     std::atomic<bool> abort{false};
+    std::atomic<bool> stop{false};     // the sources end here
+    std::atomic<bool> keepable{false}; // there is something that can be kept
     std::atomic<int64_t> frames{0};
     std::atomic<double> position{0};
 
@@ -754,7 +756,10 @@ void XvTranscoder::Impl::openClips()
         auto clip = std::make_unique<Clip>();
         clip->input = &input;
         try {
-            clip->source = std::make_unique<Source>(input.url, input.backend, shared.abort);
+            Source::Options options;
+            options.stop = &shared.stop;
+            options.textEncoding = input.textEncoding;
+            clip->source = std::make_unique<Source>(input.url, input.backend, shared.abort, options);
         } catch (const std::exception &e) {
             throw Error(input.url + ": " + e.what());
         }
@@ -969,6 +974,7 @@ void XvTranscoder::Impl::read(Lane &lane, Muxer *muxer, int cover, const Clip *c
         }
         PacketPtr packet = makePacket();
         while (clip.source->read(packet.get())) {
+            shared.keepable = muxer != nullptr;
             shared.waitWhilePaused();
             const int index = packet->stream_index;
             if (Track *target = targets[size_t(index)]) {
@@ -987,13 +993,17 @@ void XvTranscoder::Impl::read(Lane &lane, Muxer *muxer, int cover, const Clip *c
             route.track->end();
         if (muxer && clip.source->hadOldText()
             && std::any_of(clip.subtitles.begin(), clip.subtitles.end(), [&](int track) { return targets[size_t(track)]; }))
-            shared.warn("The subtitles are not in UTF-8 and were taken for Western European (Windows-1252). If letters are wrong, save the file "
-                        "in UTF-8 first.");
+            shared.warn("The subtitles are not in UTF-8 and were taken for Western European (Windows-1252). If letters are wrong, choose "
+                        "their encoding.");
+        if (muxer && !clip.source->broken().empty())
+            shared.warn(clip.input->url + " could not be read to the end (" + clip.source->broken() + ").");
         double longest = 0;
         if (lane.clips.size() > 1)
             for (Lane::Route &route : lane.routes)
                 longest = std::max(longest, route.track->length());
         offset += longest;
+        if (shared.stop)
+            break;
     }
     if (cover >= 0 && muxer)
         muxer->drop(cover);
@@ -1130,8 +1140,11 @@ void XvTranscoder::Impl::runPass(int pass, int passes, const std::function<void(
     lanes.clear(); // ends the threads of the tracks
     if (shared.abort)
         throw Cancelled();
-    if (muxer)
+    if (muxer) {
+        if (shared.stop)
+            muxer->endChapters(shared.position);
         muxer->finish();
+    }
     report(true);
     clips.clear();
 }
@@ -1150,7 +1163,13 @@ XvResult XvTranscoder::Impl::run(const std::function<void(const XvProgress &)> &
         const XvEncoderInfo *encoder = XvCatalog::encoder(settings.video.encoder);
         const bool video = std::any_of(clips.begin(), clips.end(), [](const auto &c) { return c->video >= 0; });
         const bool twoPass = video && settings.video.twoPass && settings.video.rateControl == XvRateControl::Bitrate && encoder && encoder->twoPass;
-        const int passes = twoPass ? 2 : 1;
+        // A live stream would be another one the second time
+        const bool live = duration <= 0 && std::any_of(clips.begin(), clips.end(), [](const auto &c) {
+            return c->source->info().backend == XvBackend::LibVlc || c->input->url.find("://") != std::string::npos;
+        });
+        if (twoPass && live)
+            shared.warn("The length of the source is not known, so it was encoded in one pass.");
+        const int passes = twoPass && !live ? 2 : 1;
         for (int pass = 1; pass <= passes; ++pass)
             runPass(pass, passes, callback);
         return XvResult::Done;
@@ -1177,6 +1196,14 @@ void XvTranscoder::cancel()
 {
     d->cancelled = true;
     d->shared.abort = true;
+    d->shared.setPaused(false);
+}
+
+void XvTranscoder::finish()
+{
+    if (!d->shared.keepable)
+        return cancel();
+    d->shared.stop = true;
     d->shared.setPaused(false);
 }
 

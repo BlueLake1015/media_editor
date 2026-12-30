@@ -7,6 +7,7 @@
 #include "PreviewPanel.h"
 #include "SettingsStore.h"
 #include "Theme.h"
+#include "TracksPanel.h"
 
 #include <XvMedia/XvCatalog.h>
 #include <XvMedia/XvPreview.h>
@@ -20,7 +21,9 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
+#include <QTimer>
 #include <QtNetwork/QTcpServer>
+#include <QtNetwork/QTcpSocket>
 #include <QtTest>
 
 class TestApp : public QObject {
@@ -295,6 +298,76 @@ private slots:
         QVERIFY(store.presets()[0].settings == s);
         store.remove(QStringLiteral("user:Täst"));
         QCOMPARE(PresetStore(file).presets().size(), size_t(1));
+    }
+
+    void encodings()
+    {
+        add({QStringLiteral("a.mp4"), QStringLiteral("cyrillic.srt")});
+        m_window->tabs()->setCurrentWidget(m_window->tracksPanel());
+        TracksPanel *panel = m_window->tracksPanel();
+        QVERIFY(!panel->encoding()->isVisible()); // a.mp4 has no subtitles
+        choose(1);
+        QVERIFY(panel->encoding()->isVisible());
+        QVERIFY(!panel->sample().isEmpty() && panel->sample() != QStringLiteral("Привет, мир"));
+        const int cyrillic = panel->encoding()->findData(QStringLiteral("windows-1251"));
+        QVERIFY(cyrillic > 0);
+        panel->encoding()->setCurrentIndex(cyrillic);
+        QCOMPARE(panel->sample(), QStringLiteral("Привет, мир"));
+        shot(QStringLiteral("encodings"));
+        choose(0);
+        choose(1); // is remembered
+        QCOMPARE(panel->encoding()->currentIndex(), cyrillic);
+        m_window->setMode(MainWindow::Combine);
+        QString error;
+        const std::vector<Task> tasks = m_window->makeTasks(error, false);
+        QCOMPARE(tasks.size(), size_t(1));
+        QCOMPARE(tasks[0].job.inputs[1].textEncoding, std::string("windows-1251"));
+        convert();
+        QCOMPARE(source(0).state, Source::State::Done);
+        QVERIFY(!source(0).message.contains(QStringLiteral("UTF-8")));
+    }
+
+    // A live stream is recorded until the button is pressed; the next file follows
+    void recording()
+    {
+        QFile file(clip(QStringLiteral("live.ts")));
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const QByteArray data = file.readAll();
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            QTcpSocket *client = server.nextPendingConnection();
+            client->write("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n");
+            auto *timer = new QTimer(client);
+            auto at = std::make_shared<qsizetype>(0);
+            connect(timer, &QTimer::timeout, client, [client, at, &data] {
+                if (client->bytesToWrite() > 100000)
+                    return;
+                const QByteArray part = data.mid(*at, 9400);
+                client->write(part);
+                *at = (*at + part.size()) % data.size();
+            });
+            connect(client, &QTcpSocket::disconnected, client, &QObject::deleteLater);
+            timer->start(10);
+        });
+        m_window->addFiles({QStringLiteral("http://127.0.0.1:%1/live.ts").arg(server.serverPort()), clip(QStringLiteral("b.mp4"))});
+        QTRY_VERIFY_WITH_TIMEOUT(source(0).state == Source::State::Ready && source(1).state == Source::State::Ready, 30000);
+        QCOMPARE(source(0).info.duration, 0.0);
+        QSignalSpy finished(m_window->runner(), &JobRunner::finished);
+        m_window->start();
+        QVERIFY(m_window->finishButton()->isVisible() && !m_window->finishButton()->isEnabled());
+        QTRY_VERIFY_WITH_TIMEOUT(m_window->finishButton()->isEnabled(), 30000);
+        QTest::qWait(1500);
+        shot(QStringLiteral("recording"));
+        QCOMPARE(source(0).state, Source::State::Running);
+        m_window->finishButton()->click();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() == 1, 30000);
+        QCOMPARE(source(0).state, Source::State::Done);
+        QCOMPARE(source(1).state, Source::State::Done);
+        const XvMediaInfo info = result(0);
+        QVERIFY2(info.duration > 1 && info.tracks.size() == 2, qPrintable(QString::number(info.duration)));
+        QVERIFY(std::abs(result(1).duration - 2) < 0.1);
+        QVERIFY(!m_window->finishButton()->isVisible());
     }
 
     void stopping()

@@ -336,7 +336,7 @@ private:
 } // namespace
 
 struct VlcBridge::Impl {
-    const std::atomic<bool> &abort;
+    const Interrupt interrupt;
     bool decode;
     Pipe pipe;
     std::unique_ptr<Runner> runner;
@@ -344,11 +344,11 @@ struct VlcBridge::Impl {
     std::atomic<bool> stopped{false};
 };
 
-VlcBridge::VlcBridge(const std::string &url, double startTime, bool decode, const std::atomic<bool> &abort)
+VlcBridge::VlcBridge(const std::string &url, double startTime, bool decode, const Interrupt &interrupt)
 {
     if (!instance())
         throw Error("libVLC does not start. Are its plugins there?");
-    d.reset(new Impl{.abort = abort, .decode = decode, .pipe = {}, .runner = {}, .closer = {}});
+    d.reset(new Impl{.interrupt = interrupt, .decode = decode, .pipe = {}, .runner = {}, .closer = {}});
     const MediaPtr media = makeMedia(isDisc(url) ? discUrl(url) : url);
     if (!media)
         throw Error("libVLC cannot open this");
@@ -382,7 +382,7 @@ VlcBridge::~VlcBridge()
 int VlcBridge::read(uint8_t *buffer, int size)
 {
     // On Windows the pipe never ends if libVLC did not even get to opening it
-    return d->pipe.read(buffer, size, [this] { return d->abort || d->stopped; });
+    return d->pipe.read(buffer, size, [this] { return d->interrupt() || d->stopped; });
 }
 
 double VlcBridge::duration() const

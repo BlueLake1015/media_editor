@@ -26,6 +26,9 @@ public:
     void start(std::vector<Task> tasks);
     void setPaused(bool paused);
     void cancel(); // everything
+    // Ends the running tasks where they are and keeps their files; the next ones follow
+    void finish();
+    bool canFinish() const; // something is being written
     bool isRunning() const { return m_unfinished > 0; }
     bool isPaused() const { return m_paused; }
 
@@ -42,6 +45,7 @@ private:
         std::thread thread;
         double fraction = 0;
         bool active = false, ended = false;
+        bool writing = false, finishing = false;
     };
     void startNext();
     void onProgress(int index, const XvProgress &progress);

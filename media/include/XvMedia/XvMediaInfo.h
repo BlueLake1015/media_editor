@@ -28,6 +28,7 @@ struct XvTrack {
     int64_t bitRate = 0;
     bool isDefault = false;
     bool decodable = true;
+    bool plainText = false; // subtitles whose encoding can be chosen, see XvInput::textEncoding
 
     // Video. Sizes are those of the upright picture: a phone's rotation is applied.
     int width = 0, height = 0;
@@ -80,3 +81,8 @@ struct XvEntry {
 // The entries of a playlist, an archive (ZIP, RAR, 7z, ...) or a disc (its titles; image files and
 // folders, too). Empty for everything else, which can be opened as it is.
 XV_API std::vector<XvEntry> XvListEntries(const std::string &url);
+
+// Some lines of a file with subtitles, to see whether its letters are right with a text encoding
+// (see XvInput::textEncoding). Lines with other letters than those of English come first. Empty if
+// the file is not one with subtitles alone.
+XV_API std::string XvSubtitleSample(const std::string &url, const std::string &textEncoding = {}, int lines = 3);

@@ -19,6 +19,7 @@ extern "C" {
 #include <libswscale/swscale.h>
 }
 
+#include <atomic>
 #include <filesystem>
 #include <memory>
 #include <stdexcept>
@@ -76,6 +77,13 @@ struct Error : std::runtime_error {
 struct Cancelled {};
 
 std::string errorString(int err);
+// What ends the waiting for a file, a server or libVLC
+struct Interrupt {
+    const std::atomic<bool> *abort = nullptr; // the work is given up
+    const std::atomic<bool> *stop = nullptr;  // the source is taken for finished
+    bool operator()() const { return (abort && *abort) || (stop && *stop); }
+};
+
 [[noreturn]] void fail(const std::string &what, int err);
 // FFmpeg only logs why it does not like something. This keeps what it said in this thread.
 void forgetReason();

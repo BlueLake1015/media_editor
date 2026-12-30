@@ -23,6 +23,8 @@ public:
     // Before the threads start
     int announce();
     void setMetadata(const AVDictionary *metadata);
+    // Leaves out the chapters after this time, for a source that was stopped
+    void endChapters(double seconds);
     void addChapter(double start, double end, const std::string &title);
 
     struct Description {
@@ -48,6 +50,12 @@ private:
         int64_t last = AV_NOPTS_VALUE;
         std::vector<std::pair<PacketPtr, AVRational>> waiting;
     };
+    struct Chapter {
+        int64_t start, end; // milliseconds
+        std::string title;
+    };
+    void writeChapters();
+    bool chaptersAtEnd() const;
     void begin();
     void send(Slot &slot, AVPacket *packet, AVRational timeBase);
 
@@ -56,6 +64,7 @@ private:
     OutputPtr m_format;
     bool m_open = false, m_started = false, m_finished = false;
     std::vector<Slot> m_slots;
+    std::vector<Chapter> m_chapters; // not written yet
     std::mutex m_mutex;
     std::atomic<int64_t> m_bytes{0};
 };

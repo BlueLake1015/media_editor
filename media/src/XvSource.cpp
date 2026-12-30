@@ -1,5 +1,6 @@
 #include "XvSource.h"
 
+#include "XvCharset.h"
 #include "XvVlcBridge.h"
 
 #include <algorithm>
@@ -19,40 +20,9 @@ bool isPlainText(const AVCodecParameters *p)
         && p->codec_id != AV_CODEC_ID_DVB_TELETEXT && p->codec_id != AV_CODEC_ID_ARIB_CAPTION;
 }
 
-bool isUtf8(const uint8_t *text, int size)
+int interrupted(void *interrupt)
 {
-    int32_t character;
-    for (const uint8_t *p = text; p < text + size;)
-        if (av_utf8_decode(&character, &p, text + size, 0) < 0)
-            return false;
-    return true;
-}
-
-std::string fromWindows1252(const uint8_t *text, int size)
-{
-    static constexpr uint16_t special[32] = {0x20AC, 0x81,   0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
-                                             0x2039, 0x0152, 0x8D,   0x017D, 0x8F,   0x90,   0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
-                                             0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D,   0x017E, 0x0178};
-    std::string result;
-    for (int i = 0; i < size; ++i) {
-        const unsigned c = text[i] >= 0x80 && text[i] < 0xA0 ? special[text[i] - 0x80] : text[i];
-        if (c < 0x80) {
-            result += char(c);
-        } else if (c < 0x800) {
-            result += char(0xC0 | c >> 6);
-            result += char(0x80 | (c & 0x3F));
-        } else {
-            result += char(0xE0 | c >> 12);
-            result += char(0x80 | (c >> 6 & 0x3F));
-            result += char(0x80 | (c & 0x3F));
-        }
-    }
-    return result;
-}
-
-int interrupted(void *abort)
-{
-    return static_cast<const std::atomic<bool> *>(abort)->load();
+    return (*static_cast<const Interrupt *>(interrupt))();
 }
 
 std::string tag(const AVDictionary *metadata, const char *key)
@@ -76,12 +46,11 @@ bool parseDvd(const std::string &url, DvdTitle &out)
     return true;
 }
 
-InputPtr openInput(const std::string &url, const AVInputFormat *format, Dictionary &options, const std::atomic<bool> *abort, int &error)
+InputPtr openInput(const std::string &url, const AVInputFormat *format, Dictionary &options, const Interrupt &interrupt, int &error)
 {
     AVFormatContext *c = avformat_alloc_context();
     c->flags |= AVFMT_FLAG_GENPTS; // for old AVI files, whose times would be missing when copied
-    if (abort)
-        c->interrupt_callback = {interrupted, const_cast<std::atomic<bool> *>(abort)};
+    c->interrupt_callback = {interrupted, const_cast<Interrupt *>(&interrupt)};
     error = avformat_open_input(&c, url.c_str(), format, &options.d); // frees c if it fails
     InputPtr input(error < 0 ? nullptr : c);
     if (input && (error = avformat_find_stream_info(input.get(), nullptr)) < 0)
@@ -91,8 +60,8 @@ InputPtr openInput(const std::string &url, const AVInputFormat *format, Dictiona
 
 } // namespace
 
-Source::Source(const std::string &url, XvBackend backend, const std::atomic<bool> &abort, double startTime)
-    : m_url(url), m_abort(abort), m_io(nullptr, [](AVIOContext *io) {
+Source::Source(const std::string &url, XvBackend backend, const std::atomic<bool> &abort, const Options &options)
+    : m_url(url), m_interrupt{&abort, options.stop}, m_textEncoding(options.textEncoding), m_io(nullptr, [](AVIOContext *io) {
           if (io)
               av_freep(&io->buffer);
           avio_context_free(&io);
@@ -122,12 +91,12 @@ Source::Source(const std::string &url, XvBackend backend, const std::atomic<bool
         if (backend == XvBackend::FFmpeg || !VlcBridge::available())
             throw Error(error.empty() ? "This cannot be read" : error);
         try {
-            openVlc(startTime);
+            openVlc(options.startTime);
         } catch (const Error &e) {
             throw Error(error.empty() ? e.what() : error);
         }
-    } else if (startTime > 0) {
-        seek(startTime);
+    } else if (options.startTime > 0) {
+        seek(options.startTime);
     }
     readInfo();
 }
@@ -153,7 +122,7 @@ void Source::openFFmpeg()
         options.set("title", std::to_string(dvd.title));
     }
     int error = 0;
-    m_format = openInput(url, format, options, &m_abort, error);
+    m_format = openInput(url, format, options, m_interrupt, error);
     if (!m_format)
         fail("This cannot be read", error);
     m_info.backend = XvBackend::FFmpeg;
@@ -167,7 +136,7 @@ void Source::openVlc(double startTime)
     for (const bool decode : {false, true}) {
         m_format.reset();
         m_io.reset();
-        m_bridge = std::make_unique<VlcBridge>(m_url, startTime, decode, m_abort);
+        m_bridge = std::make_unique<VlcBridge>(m_url, startTime, decode, m_interrupt);
         constexpr int bufferSize = 256 * 1024;
         m_io.reset(avio_alloc_context(
             static_cast<unsigned char *>(av_malloc(bufferSize)), bufferSize, 0, m_bridge.get(),
@@ -178,14 +147,14 @@ void Source::openVlc(double startTime)
             nullptr, nullptr));
         AVFormatContext *c = avformat_alloc_context();
         c->pb = m_io.get();
-        c->interrupt_callback = {interrupted, const_cast<std::atomic<bool> *>(&m_abort)};
+        c->interrupt_callback = {interrupted, const_cast<Interrupt *>(&m_interrupt)};
         if (avformat_open_input(&c, "", av_find_input_format("matroska"), nullptr) >= 0) {
             m_format.reset(c);
             if (avformat_find_stream_info(c, nullptr) >= 0 && usable())
                 break;
         }
         m_format.reset();
-        if (m_abort)
+        if (m_interrupt())
             throw Cancelled();
         if (m_bridge->failed())
             break;
@@ -285,8 +254,8 @@ void Source::readInfo()
         t.bitRate = p->bit_rate;
         t.isDefault = s->disposition & AV_DISPOSITION_DEFAULT;
         t.decodable = avcodec_find_decoder(p->codec_id) != nullptr;
-        if (isPlainText(p) && p->extradata && !isUtf8(p->extradata, p->extradata_size)) { // styles
-            const std::string text = fromWindows1252(p->extradata, p->extradata_size);
+        t.plainText = isPlainText(p);
+        if (std::string text; t.plainText && p->extradata && convertText(p->extradata, p->extradata_size, text)) { // styles
             AVCodecParameters *q = s->codecpar;
             av_freep(&q->extradata);
             q->extradata_size = 0;
@@ -348,11 +317,25 @@ void Source::readInfo()
         m_info.metadata.erase("ENCODER");
 }
 
+bool Source::convertText(const uint8_t *text, int size, std::string &converted)
+{
+    // Short lines in another encoding can look like UTF-8, so what was chosen counts
+    if (m_textEncoding.empty() && isUtf8(text, size))
+        return false;
+    if (std::all_of(text, text + size, [](uint8_t c) { return c < 0x80; }))
+        return false;
+    m_oldText = m_textEncoding.empty();
+    converted = toUtf8(m_oldText ? "windows-1252" : m_textEncoding, text, size);
+    return true;
+}
+
 bool Source::read(AVPacket *packet)
 {
     for (;;) {
-        if (m_abort)
+        if (*m_interrupt.abort)
             throw Cancelled();
+        if (m_interrupt()) // stopped
+            return false;
         int error = 0;
         if (!m_ahead.empty()) {
             av_packet_move_ref(packet, m_ahead.front().get());
@@ -362,11 +345,13 @@ bool Source::read(AVPacket *packet)
         }
         if (error == AVERROR(EAGAIN))
             continue;
+        if (error < 0 && m_interrupt() && !*m_interrupt.abort)
+            return false;
         if (error == AVERROR_EXIT)
             throw Cancelled();
         if (error < 0) {
             if (error != AVERROR_EOF)
-                log(LogLevel::Warning, "Reading of " + m_url + " ended early: " + errorString(error));
+                m_broken = errorString(error);
             return false;
         }
         // The tracks were chosen when the file was opened; one that appears later is left out
@@ -379,8 +364,7 @@ bool Source::read(AVPacket *packet)
     }
 
     const AVStream *s = stream(packet->stream_index);
-    if (isPlainText(s->codecpar) && !isUtf8(packet->data, packet->size)) {
-        const std::string text = fromWindows1252(packet->data, packet->size);
+    if (std::string text; isPlainText(s->codecpar) && convertText(packet->data, packet->size, text)) {
         const PacketPtr converted = makePacket();
         check(av_new_packet(converted.get(), int(text.size())), "Subtitles");
         std::memcpy(converted->data, text.data(), text.size());
@@ -388,7 +372,6 @@ bool Source::read(AVPacket *packet)
         converted->stream_index = packet->stream_index;
         av_packet_unref(packet);
         av_packet_move_ref(packet, converted.get());
-        m_oldText = true;
     }
     const bool timed = s->codecpar->codec_type == AVMEDIA_TYPE_VIDEO || s->codecpar->codec_type == AVMEDIA_TYPE_AUDIO;
     int64_t time = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
@@ -546,4 +529,58 @@ std::vector<XvEntry> XvListEntries(const std::string &url)
         xv::log(xv::LogLevel::Warning, e.what());
         return {};
     }
+}
+
+std::string XvSubtitleSample(const std::string &url, const std::string &textEncoding, int lines)
+{
+    try {
+        const std::atomic<bool> never{false};
+        xv::Source::Options options;
+        options.textEncoding = textEncoding;
+        xv::Source source(url, XvBackend::FFmpeg, never, options);
+        for (const XvTrack &t : source.info().tracks)
+            if (!t.plainText || !t.decodable)
+                return {};
+        if (source.info().tracks.empty())
+            return {};
+        const xv::CodecContextPtr decoder = source.openDecoder(0);
+        const xv::PacketPtr packet = xv::makePacket();
+        std::vector<std::string> foreign, english;
+        for (int i = 0; i < 2000 && int(foreign.size()) < lines && source.read(packet.get()); ++i) {
+            AVSubtitle subtitle{};
+            int found = 0;
+            if (packet->stream_index == 0 && avcodec_decode_subtitle2(decoder.get(), &subtitle, &found, packet.get()) >= 0 && found) {
+                for (unsigned r = 0; r < subtitle.num_rects; ++r) {
+                    // "0,0,Default,,0,0,0,,{\i1}Text\Nsecond line"
+                    std::string text = subtitle.rects[r]->ass ? subtitle.rects[r]->ass : "";
+                    for (int comma = 0; comma < 8; ++comma)
+                        text.erase(0, text.find(',') == std::string::npos ? 0 : text.find(',') + 1);
+                    std::string line;
+                    bool command = false;
+                    for (size_t c = 0; c < text.size(); ++c) {
+                        if (text[c] == '{' || text[c] == '}')
+                            command = text[c] == '{';
+                        else if (!command && text[c] == '\\' && c + 1 < text.size() && std::strchr("Nnh", text[c + 1]))
+                            line += ' ', ++c;
+                        else if (!command)
+                            line += text[c];
+                    }
+                    if (line.find_first_not_of(' ') == std::string::npos)
+                        continue;
+                    const bool other = std::any_of(line.begin(), line.end(), [](char c) { return uint8_t(c) >= 0x80; });
+                    (other ? foreign : english).push_back(line);
+                }
+                avsubtitle_free(&subtitle);
+            }
+            av_packet_unref(packet.get());
+        }
+        std::vector<std::string> &chosen = foreign.empty() ? english : foreign;
+        std::string out;
+        for (size_t i = 0; i < chosen.size() && int(i) < lines; ++i)
+            out += (i ? "\n" : "") + chosen[i];
+        return out;
+    } catch (const std::exception &) {
+    } catch (const xv::Cancelled &) {
+    }
+    return {};
 }

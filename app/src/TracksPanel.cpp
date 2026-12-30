@@ -2,8 +2,12 @@
 
 #include "Theme.h"
 
+#include <XvMedia/XvCatalog.h>
+
+#include <QComboBox>
 #include <QLabel>
 #include <QLocale>
+#include <QPushButton>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -45,7 +49,7 @@ static QString describe(const XvTrack &t)
     return parts.join(QStringLiteral(", "));
 }
 
-TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel), m_tree(new QTreeWidget)
+TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel), m_tree(new QTreeWidget), m_text(new QWidget), m_encoding(new QComboBox), m_sample(new QLabel)
 {
     m_info->setWordWrap(true);
     m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -60,6 +64,33 @@ TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel),
     layout->setSpacing(10);
     layout->addWidget(m_info);
     layout->addWidget(m_tree, 1);
+
+    auto *heading = new QLabel(tr("Text encoding of the subtitles"));
+    heading->setObjectName(QStringLiteral("heading"));
+    m_encoding->addItem(tr("Automatic (UTF-8, else Western European)"), QString());
+    for (const XvChoice &c : XvCatalog::textEncodings())
+        m_encoding->addItem(QString::fromStdString(c.label), QString::fromStdString(c.value));
+    m_encoding->setToolTip(tr("Only for old files whose letters are wrong. New ones are in UTF-8."));
+    m_sample->setObjectName(QStringLiteral("sample"));
+    m_sample->setStyleSheet(QStringLiteral("#sample { background: #15171a; border: 1px solid #2f333a; border-radius: 4px; padding: 8px; }"));
+    m_sample->setWordWrap(true);
+    m_sample->setTextFormat(Qt::PlainText);
+    auto *all = new QPushButton(tr("Use this encoding for all files"));
+    auto *text = new QVBoxLayout(m_text);
+    text->setContentsMargins(0, 0, 0, 0);
+    text->setSpacing(8);
+    text->addWidget(heading);
+    text->addWidget(m_encoding);
+    text->addWidget(m_sample);
+    text->addWidget(all);
+    layout->addWidget(m_text);
+    connect(m_encoding, &QComboBox::currentIndexChanged, this, [this] {
+        if (m_updating)
+            return;
+        showSample();
+        emit encodingChanged(m_encoding->currentData().toString(), false);
+    });
+    connect(all, &QPushButton::clicked, this, [this] { emit encodingChanged(m_encoding->currentData().toString(), true); });
     connect(m_tree, &QTreeWidget::itemChanged, this, [this] {
         if (!m_updating)
             read();
@@ -72,6 +103,8 @@ void TracksPanel::setSource(const Source *source)
     m_updating = true;
     m_tree->clear();
     m_id = source ? source->id : 0;
+    m_file.clear();
+    m_text->hide();
     if (!source || !source->isReadable()) {
         m_info->setText(!source ? tr("Choose a file to see its tracks.") : source->state == Source::State::Reading ? tr("Reading…") : source->message);
         m_updating = false;
@@ -95,6 +128,15 @@ void TracksPanel::setSource(const Source *source)
         lines << tr("%n chapter(s)", nullptr, int(m_media.chapters.size()));
     m_info->setText(lines.join(QStringLiteral("<br>")));
 
+    if (std::any_of(m_media.tracks.begin(), m_media.tracks.end(), [](const XvTrack &t) { return t.plainText; })) {
+        m_encoding->setCurrentIndex(std::max(0, m_encoding->findData(source->textEncoding)));
+        // Reading a film only for this would take too long
+        if (m_media.tracks.size() == 1 && m_media.backend == XvBackend::FFmpeg && !source->url.contains(QStringLiteral("://")))
+            m_file = source->url;
+        m_text->show();
+        showSample();
+    }
+
     const std::vector<int> used = source->tracks.empty() ? automatic(m_media) : source->tracks;
     for (const auto &[type, name] : {std::pair(XvTrackType::Video, tr("Video")), std::pair(XvTrackType::Audio, tr("Audio")), std::pair(XvTrackType::Subtitle, tr("Subtitles"))}) {
         int number = 0;
@@ -117,6 +159,15 @@ void TracksPanel::setSource(const Source *source)
     }
     m_updating = false;
 }
+
+void TracksPanel::showSample()
+{
+    const QString text = m_file.isEmpty() ? QString() : QString::fromStdString(XvSubtitleSample(m_file.toStdString(), m_encoding->currentData().toString().toStdString()));
+    m_sample->setText(text);
+    m_sample->setVisible(!text.isEmpty());
+}
+
+QString TracksPanel::sample() const { return m_sample->text(); }
 
 void TracksPanel::read()
 {

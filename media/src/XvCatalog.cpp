@@ -1,6 +1,7 @@
 #include "XvMedia/XvCatalog.h"
 
 #include "XvCatalogTables.h"
+#include "XvCharset.h"
 #include "XvEncoder.h"
 #include "XvVlcBridge.h"
 
@@ -293,6 +294,11 @@ std::string XvCatalog::extension(const XvOutputSettings &settings)
         return settings.video.encoder == "mjpeg" ? "jpg" : settings.video.encoder == "tiff" ? "tif" : settings.video.encoder;
     const XvContainerInfo *c = container(settings.container);
     return c ? c->extension : settings.container;
+}
+
+std::vector<XvChoice> XvCatalog::textEncodings()
+{
+    return xv::textEncodings();
 }
 
 std::string XvCatalog::versions()

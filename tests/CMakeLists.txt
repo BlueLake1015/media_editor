@@ -12,7 +12,7 @@ endif()
 add_test(NAME clips COMMAND ${XV_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/make_media.sh" "${XV_TEST_MEDIA}" ${XV_FFMPEG})
 set_tests_properties(clips PROPERTIES FIXTURES_SETUP clips)
 
-set(cases probe presets copy tracks crop resize deinterlace logo join sync combine rates audio hdr preview errors short odd old catalog matrix0 matrix1 matrix2 matrix3
+set(cases probe presets copy tracks crop resize deinterlace logo join sync combine rates audio hdr preview errors short odd old encodings finish catalog matrix0 matrix1 matrix2 matrix3
     bitrate_libx264 bitrate_libx265 bitrate_libvpx-vp9 bitrate_mpeg4)
 if(XV_WITH_LIBVLC)
   list(APPEND cases vlc)
@@ -31,7 +31,7 @@ if(TARGET Qt6::Test AND TARGET Qt6::Network)
   set(CMAKE_AUTORCC ON)
   add_executable(test_app test_app.cpp "${PROJECT_SOURCE_DIR}/app/resources/app.qrc")
   target_link_libraries(test_app PRIVATE XvMediaEditorUi Qt6::Test Qt6::Network)
-  foreach(case loading archive crop editAndConvert merging formats ownPresets stopping)
+  foreach(case loading archive crop editAndConvert merging formats ownPresets encodings recording stopping)
     add_test(NAME app_${case} COMMAND test_app ${case})
     set_tests_properties(app_${case} PROPERTIES FIXTURES_REQUIRED clips TIMEOUT 120
       ENVIRONMENT "XV_TEST_MEDIA=${XV_TEST_MEDIA};QT_QPA_PLATFORM=offscreen")

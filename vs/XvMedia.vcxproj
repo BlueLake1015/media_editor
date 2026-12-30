@@ -53,6 +53,7 @@
     <ClInclude Include="..\media\include\XvMedia\XvTranscoder.h" />
     <ClInclude Include="..\media\src\XvAudioChain.h" />
     <ClInclude Include="..\media\src\XvCatalogTables.h" />
+    <ClInclude Include="..\media\src\XvCharset.h" />
     <ClInclude Include="..\media\src\XvEncoder.h" />
     <ClInclude Include="..\media\src\XvFFmpeg.h" />
     <ClInclude Include="..\media\src\XvGeometry.h" />
@@ -65,6 +66,7 @@
   <ItemGroup>
     <ClCompile Include="..\media\src\XvAudioChain.cpp" />
     <ClCompile Include="..\media\src\XvCatalog.cpp" />
+    <ClCompile Include="..\media\src\XvCharset.cpp" />
     <ClCompile Include="..\media\src\XvEncoder.cpp" />
     <ClCompile Include="..\media\src\XvFFmpeg.cpp" />
     <ClCompile Include="..\media\src\XvGeometry.cpp" />

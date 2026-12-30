@@ -9,6 +9,8 @@ add_library(XvMedia SHARED
   src/XvAudioChain.h
   src/XvCatalog.cpp
   src/XvCatalogTables.h
+  src/XvCharset.cpp
+  src/XvCharset.h
   src/XvEncoder.cpp
   src/XvEncoder.h
   src/XvFFmpeg.cpp
@@ -45,6 +47,11 @@ if(UNIX)
   # Where the linker finds what FFmpeg's own libraries need when it links a program with XvMedia
   get_filename_component(ffmpeg_dir "${FFmpeg_avcodec_LIBRARY}" DIRECTORY)
   target_link_options(XvMedia INTERFACE "$<BUILD_INTERFACE:LINKER:-rpath-link,${ffmpeg_dir}>")
+endif()
+
+if(NOT WIN32)
+  find_package(Iconv REQUIRED) # old encodings of subtitles; a part of most C libraries
+  target_link_libraries(XvMedia PRIVATE Iconv::Iconv)
 endif()
 
 if(XV_WITH_LIBVLC)

@@ -15,6 +15,7 @@ and Qt 6.
 | **Convert** | Any source into any container and codec. 57 presets for the usual purposes (web, editing, DVD, Blu-ray, broadcast, archive, old devices, GIF, audio), 39 containers with the codecs that belong in them, and with *Also show rare formats and codecs* everything else that FFmpeg writes. Containers can also be changed without encoding again. |
 | **Edit** | Crop with the mouse or in pixels, resize (keep shape, black borders, fill, stretch), logo with position, size and opacity. The preview is made by the same filters as the file. |
 | **Merge** | *Join*: one after another, even if size, frame rate, codec or channels differ. *Combine*: the video of one file with the sound or subtitles of others. |
+| **Record** | Live streams and other sources without an end: *Stop and save* ends the file where it is and keeps it. This also works for everything else. |
 | **Encoding** | Quality or bit rate, two passes, speed, tune, profile, level, pixel format, GOP, B-frames, peak rate, frame rate, sample rate, channels, and every option of the encoder as `name=value`. Own presets can be saved. |
 
 A phone's rotation, interlaced video, non-square pixels and HDR are taken care of: HDR stays in 10 bit
@@ -28,8 +29,10 @@ SMB, NFS and other network sources, playlists and whatever else VLC plays. It ha
 a Matroska stream, so that quality is not lost and copying works here, too. An archive, playlist or disc
 is replaced by its entries.
 MIDI files need a sound bank, which neither FFmpeg nor VLC contains, so they cannot be converted.
-Subtitles in files that are not UTF-8 are taken for Windows-1252. Teletext is only kept when the result is an
-MPEG transport stream.
+Teletext is only kept when the result is an MPEG transport stream.
+
+Subtitles that are not in UTF-8 are taken for Windows-1252. The tab *Tracks* offers other encodings (Cyrillic,
+Greek, Chinese, Japanese, ...) and shows some lines, so that wrong letters are noticed before the conversion.
 
 With sources that only libVLC opens, up to 0.2 s of sound can be missing at the very end, and the preview
 shows a key frame near the chosen time. DVDs are read by FFmpeg if it has the `dvdvideo` demuxer; otherwise libVLC leaves
@@ -122,7 +125,7 @@ if (transcoder.run([](const XvProgress &p) { std::printf("%.0f %%\n", p.fraction
 
 | | |
 |---|---|
-| [XvTranscoder.h](media/include/XvMedia/XvTranscoder.h) | Jobs: inputs, merging, progress, cancelling |
+| [XvTranscoder.h](media/include/XvMedia/XvTranscoder.h) | Jobs: inputs, merging, progress, cancelling, ending early |
 | [XvSettings.h](media/include/XvMedia/XvSettings.h) | Edits and all encoding parameters |
 | [XvCatalog.h](media/include/XvMedia/XvCatalog.h) | Containers, encoders with their parameters, presets |
 | [XvMediaInfo.h](media/include/XvMedia/XvMediaInfo.h), [XvPreview.h](media/include/XvMedia/XvPreview.h) | What a file contains, single pictures |

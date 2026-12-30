@@ -1,5 +1,6 @@
 #pragma once
 
+#include "XvFFmpeg.h"
 #include "XvMedia/XvMediaInfo.h"
 
 #include <atomic>
@@ -15,11 +16,10 @@ namespace xv {
 // container; with `decode` libVLC decodes it, for codecs that FFmpeg does not know.
 class VlcBridge {
 public:
-    // `abort` ends all waiting when it becomes true.
-    VlcBridge(const std::string &url, double startTime, bool decode, const std::atomic<bool> &abort);
+    VlcBridge(const std::string &url, double startTime, bool decode, const Interrupt &interrupt);
     ~VlcBridge();
 
-    int read(uint8_t *buffer, int size); // bytes, 0 at the end, -1 if aborted
+    int read(uint8_t *buffer, int size); // bytes, 0 at the end, -1 if interrupted
     double duration() const;             // seconds, 0 if unknown
     bool failed() const;                 // libVLC could not open it
 
