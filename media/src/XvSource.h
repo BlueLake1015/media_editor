@@ -38,6 +38,7 @@ public:
         Orientation orientation;
         AVRational timeBase{1, 1000}, pixelAspect{1, 1}, frameRate{25, 1};
         bool interlaced = false;
+        bool untimed = false; // the format stores no times
     };
     Picture picture(int track) const;
 

@@ -3,7 +3,7 @@
 # The brightness of most clips tells the number of the frame: 16 + number % 200.
 set -euo pipefail
 dir=$1 ffmpeg=$2
-version=6
+version=7
 [ -f "$dir/done-$version" ] && exit 0
 rm -rf "$dir" && mkdir -p "$dir/umlaut äöü 100%" && cd "$dir"
 ff() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -45,6 +45,13 @@ printf ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=2000\ntitle=One\n
 ff -i a.mp4 -i text.srt -i chapters.txt -map 0:v -map 0:a -map 0:a -map 1 -map_metadata 2 -c copy -c:a:1 ac3 -metadata:s:a:0 language=eng -metadata:s:a:1 language=ger -metadata:s:s language=ger tracks.mkv
 # Pictures with changing distance
 ff -i a.mp4 -an -vf "select='not(mod(n,3))+lt(n,50)',setpts=PTS" -fps_mode vfr -c:v libx264 -crf 12 variable.mp4
+# Files that leave something out or tell nonsense: how long pictures are shown, their times, their colours
+ff -i a.mp4 -an -c copy -bsf:v setts=duration=1 undated.mkv
+ff -i a.mp4 -an -c:v vc2 -b:v 40M -f dirac untimed.drc
+ff -i colours.mkv -vf zscale=min=170m:m=ycgco -c:v libx264 -qp 0 -pix_fmt yuv444p ycgco.mp4
+ff -i colours.mkv -c:v prores -frames:v 1 reserved.mov
+frame=$(LC_ALL=C grep -abo icpf reserved.mov | head -1 | cut -d: -f1)
+printf '\3\3' | dd of=reserved.mov bs=1 seek=$((frame + 18)) conv=notrunc status=none
 head -c 30000 /dev/urandom > broken.mp4
 zip -q0 archive.zip a.mp4 b.mp4
 printf '#EXTM3U\na.mp4\nb.mp4\n' > list.m3u

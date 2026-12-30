@@ -409,8 +409,9 @@ Source::Picture Source::picture(int track) const
     if (const AVRational rate = av_guess_frame_rate(m_format.get(), s, nullptr); valid(rate))
         p.frameRate = rate;
     // Some files claim the resolution of their clock as frame rate
-    if (av_q2d(p.frameRate) > 121 && valid(s->avg_frame_rate))
-        p.frameRate = av_d2q(std::round(av_q2d(s->avg_frame_rate) * 100) / 100, 1000);
+    if (av_q2d(p.frameRate) > 121)
+        p.frameRate = valid(s->avg_frame_rate) ? av_d2q(std::round(av_q2d(s->avg_frame_rate) * 100) / 100, 1000) : AVRational{30, 1};
+    p.untimed = m_format->iformat->flags & AVFMT_NOTIMESTAMPS;
     p.interlaced = m_info.tracks[size_t(track)].interlaced;
     return p;
 }

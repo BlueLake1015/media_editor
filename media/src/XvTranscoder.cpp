@@ -509,8 +509,11 @@ protected:
 
     void onFrame(AVFrame *frame) override
     {
+        const int64_t step = av_rescale_q(1, av_inv_q(m_source.frameRate), m_timeBase);
         if (frame->pts == AV_NOPTS_VALUE)
-            frame->pts = m_lastTime != AV_NOPTS_VALUE ? m_lastTime + av_rescale_q(1, av_inv_q(m_source.frameRate), m_timeBase) : 0;
+            frame->pts = m_lastTime != AV_NOPTS_VALUE ? m_lastTime + step : 0;
+        else if (m_source.untimed && m_lastTime != AV_NOPTS_VALUE && frame->pts < m_lastTime + step / 4)
+            frame->pts = m_lastTime + step; // FFmpeg makes up useless times for some of these
         m_lastTime = frame->pts;
         if (!m_chain) {
             if (frame->sample_aspect_ratio.num > 0)

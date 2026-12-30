@@ -35,6 +35,7 @@ public:
 private:
     void build(const AVFrame *frame);
     std::string describe(const AVFrame *frame) const;
+    void finish();
     void drain();
     bool take(AVFrame *frame);
 
@@ -49,6 +50,7 @@ private:
     AVColorSpace m_matrix = AVCOL_SPC_UNSPECIFIED;
     AVColorRange m_range = AVCOL_RANGE_UNSPECIFIED;
     int64_t m_next = 0; // number of the next frame
+    int64_t m_end = AV_NOPTS_VALUE; // of the last picture, in the time base of the source
     std::vector<FramePtr> m_waiting; // from filters that were replaced
 };
 

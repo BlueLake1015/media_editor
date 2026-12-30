@@ -810,6 +810,24 @@ static void testShort()
     });
 }
 
+// Files that leave something out or tell nonsense
+static void testOdd()
+{
+    for (const char *name : {"undated.mkv", "untimed.drc"}) {
+        const Decoded d = convert(job({name}, lossless(), std::string(name) + ".mkv"));
+        CHECK(d.times.size() == 100, "%s: %zu pictures", name, d.times.size());
+        for (size_t i = 0; i < d.brightness.size(); ++i)
+            CHECK(near(frameNumber(d.brightness[i]), double(i), 3), "%s: picture %d at %zu", name, frameNumber(d.brightness[i]), i);
+    }
+    for (const char *name : {"ycgco.mp4", "reserved.mov"}) {
+        const Decoded d = convert(job({name}, lossless(), std::string(name) + ".mkv"));
+        if (d.pictures.empty())
+            continue;
+        CHECK(colour(d.pixel(0, 0.25, 0.25), 255, 0, 0) && colour(d.pixel(0, 0.75, 0.25), 0, 255, 0) && colour(d.pixel(0, 0.25, 0.75), 0, 0, 255)
+                  && colour(d.pixel(0, 0.75, 0.75), 255, 255, 255), "%s: colours", name);
+    }
+}
+
 static void testErrors()
 {
     CHECK(!run(job({"nothing.mp4"}, lossless(), "e.mkv")) && !lastError.empty(), "missing");
@@ -904,7 +922,7 @@ int main(int argc, char **argv)
         {"probe", testProbe},     {"presets", testPresets}, {"copy", testCopy},   {"tracks", testTracks},   {"crop", testCrop},
         {"resize", testResize},   {"logo", testLogo},       {"deinterlace", testDeinterlace},       {"join", testJoin},   {"sync", testSync},       {"combine", testCombine},
         {"rates", testRates},     {"audio", testAudio},     {"hdr", testHdr},     {"vlc", testVlc},         {"preview", testPreview},
-        {"errors", testErrors},   {"short", testShort},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
+        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
         {"matrix2", [] { testMatrix(2, 4); }}, {"matrix3", [] { testMatrix(3, 4); }},
         {"bitrate_libx264", [] { testBitrate("libx264"); }}, {"bitrate_libx265", [] { testBitrate("libx265"); }},
         {"bitrate_libvpx-vp9", [] { testBitrate("libvpx-vp9"); }}, {"bitrate_mpeg4", [] { testBitrate("mpeg4"); }},

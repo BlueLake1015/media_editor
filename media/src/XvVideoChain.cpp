@@ -32,6 +32,17 @@ static const char *matrixName(AVColorSpace matrix)
     }
 }
 
+// The scaler refuses pictures whose colours are marked with values that mean nothing
+static AVColorPrimaries known(AVColorPrimaries p)
+{
+    return av_color_primaries_name(p) && p != AVCOL_PRI_RESERVED0 && p != AVCOL_PRI_RESERVED ? p : AVCOL_PRI_UNSPECIFIED;
+}
+
+static AVColorTransferCharacteristic known(AVColorTransferCharacteristic t)
+{
+    return av_color_transfer_name(t) && t != AVCOL_TRC_RESERVED0 && t != AVCOL_TRC_RESERVED ? t : AVCOL_TRC_UNSPECIFIED;
+}
+
 Geometry planPicture(int width, int height, double pixelAspect, const XvEdit &edit, const XvVideoSettings &video, AVPixelFormat format)
 {
     const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(format);
@@ -59,7 +70,7 @@ Colour planColour(const AVFrame *source, const VideoFormat &target, const std::s
         c.range = source->color_range == AVCOL_RANGE_JPEG ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
     if (isHdr(source->color_trc)) {
         if (bitDepth(target.format) > 8) {
-            c.primaries = source->color_primaries;
+            c.primaries = known(source->color_primaries);
             c.transfer = source->color_trc;
             c.matrix = matrixOf(source->colorspace, target.height);
         } else { // is converted
@@ -69,8 +80,8 @@ Colour planColour(const AVFrame *source, const VideoFormat &target, const std::s
         }
         return c;
     }
-    c.primaries = source->color_primaries;
-    c.transfer = source->color_trc;
+    c.primaries = known(source->color_primaries);
+    c.transfer = known(source->color_trc);
     c.matrix = isRgb(AVPixelFormat(source->format)) ? matrixOf(AVCOL_SPC_UNSPECIFIED, target.height) : matrixOf(source->colorspace, source->height);
     if (!matrixName(c.matrix)) // YCgCo and others that the scaler cannot write
         c.matrix = matrixOf(AVCOL_SPC_UNSPECIFIED, target.height);
@@ -151,6 +162,13 @@ std::string VideoChain::describe(const AVFrame *frame) const
     const auto sourceFormat = AVPixelFormat(frame->format);
     const bool toneMap = isHdr(frame->color_trc) && !isHdr(out.colour.transfer);
     const bool toRgb = isRgb(out.format);
+    AVColorSpace matrix = matrixOf(frame->colorspace, frame->height);
+    if (!isRgb(sourceFormat) && !toneMap && !matrixName(matrix)) { // the scaler cannot read it
+        const bool convert = matrix == AVCOL_SPC_YCGCO && avfilter_get_by_name("zscale");
+        matrix = matrixOf(AVCOL_SPC_UNSPECIFIED, frame->height);
+        if (convert)
+            add(std::string("zscale=min=ycgco:m=") + (matrix == AVCOL_SPC_BT709 ? "709" : matrix == AVCOL_SPC_BT470BG ? "470bg" : "170m"));
+    }
     std::string scale = "scale=" + std::to_string(g.scaleWidth) + ":" + std::to_string(g.scaleHeight) + ":flags=lanczos+accurate_rnd+full_chroma_int";
     if (toneMap && avfilter_get_by_name("zscale") && avfilter_get_by_name("tonemap")) {
         const std::string transfer = frame->color_trc == AVCOL_TRC_SMPTE2084 ? "smpte2084" : "arib-std-b67";
@@ -163,8 +181,7 @@ std::string VideoChain::describe(const AVFrame *frame) const
         add(scale);
     } else {
         if (!isRgb(sourceFormat))
-            if (const char *name = matrixName(matrixOf(frame->colorspace, frame->height)))
-                scale += std::string(":in_color_matrix=") + name;
+            scale += std::string(":in_color_matrix=") + matrixName(matrix);
         if (!toRgb) {
             if (const char *name = matrixName(out.colour.matrix))
                 scale += std::string(":out_color_matrix=") + name;
@@ -173,7 +190,7 @@ std::string VideoChain::describe(const AVFrame *frame) const
         // Not touching the picture keeps lossless formats exact
         if (g.scaleWidth != g.cropWidth || g.scaleHeight != g.cropHeight || sourceFormat != out.format
             || (!toRgb && (frame->color_range == AVCOL_RANGE_JPEG) != (out.colour.range == AVCOL_RANGE_JPEG))
-            || (!toRgb && matrixOf(frame->colorspace, frame->height) != out.colour.matrix))
+            || (!toRgb && matrix != out.colour.matrix))
             add(scale);
     }
     const char *formatName = av_get_pix_fmt_name(out.format);
@@ -277,9 +294,14 @@ void VideoChain::build(const AVFrame *frame)
     m_range = frame->color_range;
 }
 
+void VideoChain::finish()
+{
+    check(av_buffersrc_close(m_input, m_end, 0), "Filter");
+}
+
 void VideoChain::drain()
 {
-    check(av_buffersrc_add_frame(m_input, nullptr), "Filter");
+    finish();
     for (;;) {
         FramePtr f = makeFrame();
         if (!take(f.get()))
@@ -292,9 +314,11 @@ void VideoChain::push(AVFrame *frame)
 {
     if (!frame) {
         if (m_graph)
-            check(av_buffersrc_add_frame(m_input, nullptr), "Filter");
+            finish();
         return;
     }
+    frame->color_primaries = known(frame->color_primaries);
+    frame->color_trc = known(frame->color_trc);
     if (!m_graph) {
         build(frame);
     } else if (frame->width != m_width || frame->height != m_height || frame->format != m_format || frame->colorspace != m_matrix
@@ -303,6 +327,9 @@ void VideoChain::push(AVFrame *frame)
         build(frame);
     }
     frame->sample_aspect_ratio = m_source.pixelAspect;
+    // Not every file tells how long a picture is shown. Without that the last one would be lost.
+    if (frame->pts != AV_NOPTS_VALUE)
+        m_end = std::max(m_end, frame->pts + std::max(frame->duration, av_rescale_q(1, av_inv_q(m_source.frameRate), m_source.timeBase)));
     check(av_buffersrc_add_frame(m_input, frame), "Filter");
 }
 

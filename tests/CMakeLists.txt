@@ -12,7 +12,7 @@ endif()
 add_test(NAME clips COMMAND ${XV_BASH} "${CMAKE_CURRENT_SOURCE_DIR}/make_media.sh" "${XV_TEST_MEDIA}" ${XV_FFMPEG})
 set_tests_properties(clips PROPERTIES FIXTURES_SETUP clips)
 
-set(cases probe presets copy tracks crop resize deinterlace logo join sync combine rates audio hdr preview errors short catalog matrix0 matrix1 matrix2 matrix3
+set(cases probe presets copy tracks crop resize deinterlace logo join sync combine rates audio hdr preview errors short odd catalog matrix0 matrix1 matrix2 matrix3
     bitrate_libx264 bitrate_libx265 bitrate_libvpx-vp9 bitrate_mpeg4)
 if(XV_WITH_LIBVLC)
   list(APPEND cases vlc)
