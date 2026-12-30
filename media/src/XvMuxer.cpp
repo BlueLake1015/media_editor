@@ -170,6 +170,7 @@ void Muxer::send(Slot &slot, AVPacket *packet, AVRational timeBase)
     packet->stream_index = slot.stream->index;
     av_packet_rescale_ts(packet, timeBase, slot.stream->time_base);
     packet->pos = -1;
+    packet->duration = std::max<int64_t>(packet->duration, 0); // some subtitles have no end
     // Where copied files were joined, the first packet can begin a little before the last one
     if (packet->dts != AV_NOPTS_VALUE) {
         if (slot.last != AV_NOPTS_VALUE && packet->dts <= slot.last) {

@@ -204,11 +204,13 @@ public:
         if (subtitle.num_rects > 0) {
             const int64_t start = av_rescale_q(p->pts, m_timeBase, {1, 1000}) + subtitle.start_display_time;
             int64_t duration = av_rescale_q(p->duration, m_timeBase, {1, 1000});
-            if (duration <= 0 && subtitle.end_display_time != UINT32_MAX)
-                duration = int64_t(subtitle.end_display_time) - subtitle.start_display_time;
+            if (duration <= 0)
+                duration = int64_t(int32_t(subtitle.end_display_time)) - subtitle.start_display_time;
+            if (duration <= 0)
+                duration = 4000; // the last one has no end in some formats
             subtitle.pts = start * 1000;
             subtitle.start_display_time = 0;
-            subtitle.end_display_time = uint32_t(std::max<int64_t>(duration, 0));
+            subtitle.end_display_time = uint32_t(duration);
             PacketPtr out = makePacket();
             check(av_new_packet(out.get(), 64 * 1024), "Subtitles");
             const int size = avcodec_encode_subtitle(m_encoder.get(), out->data, out->size, &subtitle);
@@ -979,6 +981,10 @@ void XvTranscoder::Impl::read(Lane &lane, Muxer *muxer, int cover, const Clip *c
         }
         for (Lane::Route &route : lane.routes)
             route.track->end();
+        if (muxer && clip.source->hadOldText()
+            && std::any_of(clip.subtitles.begin(), clip.subtitles.end(), [&](int track) { return targets[size_t(track)]; }))
+            shared.warn("The subtitles are not in UTF-8 and were taken for Western European (Windows-1252). If letters are wrong, save the file "
+                        "in UTF-8 first.");
         double longest = 0;
         if (lane.clips.size() > 1)
             for (Lane::Route &route : lane.routes)

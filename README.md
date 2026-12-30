@@ -28,6 +28,8 @@ SMB, NFS and other network sources, playlists and whatever else VLC plays. It ha
 a Matroska stream, so that quality is not lost and copying works here, too. An archive, playlist or disc
 is replaced by its entries.
 MIDI files need a sound bank, which neither FFmpeg nor VLC contains, so they cannot be converted.
+Subtitles in files that are not UTF-8 are taken for Windows-1252. Teletext is only kept when the result is an
+MPEG transport stream.
 
 With sources that only libVLC opens, up to 0.2 s of sound can be missing at the very end, and the preview
 shows a key frame near the chosen time. DVDs are read by FFmpeg if it has the `dvdvideo` demuxer; otherwise libVLC leaves

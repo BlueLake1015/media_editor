@@ -460,6 +460,22 @@ static void testTracks()
     const Decoded one = convert(j);
     CHECK(one.audioTracks == 1 && one.languages[1] == "ger" && one.subtitleTracks == 0 && one.chapters == 0, "chosen tracks");
 
+    for (const std::string container : {"mkv", "mp4"}) {
+        XvOutputSettings plain = XvCatalog::preset("mp4-h264")->settings;
+        plain.container = container;
+        const auto has = [](const Decoded &d, int time, const char *text) {
+            return std::any_of(d.texts.begin(), d.texts.end(),
+                               [&](const std::string &t) { return near(std::atoi(t.c_str()), time, 30) && t.find(text) != std::string::npos; });
+        };
+        XvJob old = job({"a.mp4", "old.srt"}, plain, "old." + container);
+        old.merge = XvMerge::Combine;
+        CHECK(has(convert(old), 500, "äöü 5 €") && lastWarnings.size() == 1, "%s: old encoding, %zu warnings", container.c_str(), lastWarnings.size());
+        XvJob endless = job({"a.mp4", "endless.sub"}, plain, "endless." + container);
+        endless.merge = XvMerge::Combine;
+        const Decoded d = convert(endless);
+        CHECK(has(d, 417, "First") && has(d, 2085, "Last") && lastWarnings.empty(), "%s: endless", container.c_str());
+    }
+
     const Decoded mp3 = convert(job({"tracks.mkv"}, XvCatalog::preset("mp3-128")->settings, "one.mp3"));
     CHECK(mp3.audioTracks == 1 && lastWarnings.size() == 1, "%zu warnings", lastWarnings.size());
 }

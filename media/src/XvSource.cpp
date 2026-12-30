@@ -5,10 +5,50 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 
 namespace xv {
 
 namespace {
+
+// Text files with subtitles are often older than UTF-8. FFmpeg would leave their lines out.
+bool isPlainText(const AVCodecParameters *p)
+{
+    const AVCodecDescriptor *d = avcodec_descriptor_get(p->codec_id);
+    return d && (d->props & AV_CODEC_PROP_TEXT_SUB) && p->codec_id != AV_CODEC_ID_MOV_TEXT && p->codec_id != AV_CODEC_ID_EIA_608
+        && p->codec_id != AV_CODEC_ID_DVB_TELETEXT && p->codec_id != AV_CODEC_ID_ARIB_CAPTION;
+}
+
+bool isUtf8(const uint8_t *text, int size)
+{
+    int32_t character;
+    for (const uint8_t *p = text; p < text + size;)
+        if (av_utf8_decode(&character, &p, text + size, 0) < 0)
+            return false;
+    return true;
+}
+
+std::string fromWindows1252(const uint8_t *text, int size)
+{
+    static constexpr uint16_t special[32] = {0x20AC, 0x81,   0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+                                             0x2039, 0x0152, 0x8D,   0x017D, 0x8F,   0x90,   0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+                                             0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0x9D,   0x017E, 0x0178};
+    std::string result;
+    for (int i = 0; i < size; ++i) {
+        const unsigned c = text[i] >= 0x80 && text[i] < 0xA0 ? special[text[i] - 0x80] : text[i];
+        if (c < 0x80) {
+            result += char(c);
+        } else if (c < 0x800) {
+            result += char(0xC0 | c >> 6);
+            result += char(0x80 | (c & 0x3F));
+        } else {
+            result += char(0xE0 | c >> 12);
+            result += char(0x80 | (c >> 6 & 0x3F));
+            result += char(0x80 | (c & 0x3F));
+        }
+    }
+    return result;
+}
 
 int interrupted(void *abort)
 {
@@ -245,6 +285,17 @@ void Source::readInfo()
         t.bitRate = p->bit_rate;
         t.isDefault = s->disposition & AV_DISPOSITION_DEFAULT;
         t.decodable = avcodec_find_decoder(p->codec_id) != nullptr;
+        if (isPlainText(p) && p->extradata && !isUtf8(p->extradata, p->extradata_size)) { // styles
+            const std::string text = fromWindows1252(p->extradata, p->extradata_size);
+            AVCodecParameters *q = s->codecpar;
+            av_freep(&q->extradata);
+            q->extradata_size = 0;
+            q->extradata = static_cast<uint8_t *>(av_mallocz(text.size() + AV_INPUT_BUFFER_PADDING_SIZE));
+            if (!q->extradata)
+                throw std::bad_alloc();
+            std::memcpy(q->extradata, text.data(), text.size());
+            q->extradata_size = int(text.size());
+        }
         switch (p->codec_type) {
         case AVMEDIA_TYPE_VIDEO: {
             t.type = XvTrackType::Video;
@@ -328,6 +379,17 @@ bool Source::read(AVPacket *packet)
     }
 
     const AVStream *s = stream(packet->stream_index);
+    if (isPlainText(s->codecpar) && !isUtf8(packet->data, packet->size)) {
+        const std::string text = fromWindows1252(packet->data, packet->size);
+        const PacketPtr converted = makePacket();
+        check(av_new_packet(converted.get(), int(text.size())), "Subtitles");
+        std::memcpy(converted->data, text.data(), text.size());
+        check(av_packet_copy_props(converted.get(), packet), "Subtitles");
+        converted->stream_index = packet->stream_index;
+        av_packet_unref(packet);
+        av_packet_move_ref(packet, converted.get());
+        m_oldText = true;
+    }
     const bool timed = s->codecpar->codec_type == AVMEDIA_TYPE_VIDEO || s->codecpar->codec_type == AVMEDIA_TYPE_AUDIO;
     int64_t time = packet->dts != AV_NOPTS_VALUE ? packet->dts : packet->pts;
     if (time != AV_NOPTS_VALUE && timed) {

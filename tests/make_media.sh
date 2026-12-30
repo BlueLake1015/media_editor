@@ -3,7 +3,7 @@
 # The brightness of most clips tells the number of the frame: 16 + number % 200.
 set -euo pipefail
 dir=$1 ffmpeg=$2
-version=7
+version=8
 [ -f "$dir/done-$version" ] && exit 0
 rm -rf "$dir" && mkdir -p "$dir/umlaut äöü 100%" && cd "$dir"
 ff() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -33,6 +33,9 @@ ff -f lavfi -i "color=black:s=720x576:r=50:d=2,format=yuv420p,geq=lum='if(betwee
    -flags +ildct+ilme -c:v mpeg2video -q:v 2 interlaced.mpg &
 ff -f lavfi -i "color=gray:s=320x180:r=25:d=1,format=yuv420p10le" -c:v libx265 -x265-params log-level=error:colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:hdr10=1:max-cll=1000,400:master-display="G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,1)" hdr.mkv &
 printf '1\n00:00:00,500 --> 00:00:01,500\nHello <i>world</i>\n\n2\n00:00:02,000 --> 00:00:03,000\nZweite Zeile: äöü\n' > text.srt
+# In Windows-1252, and with a last line without an end
+printf '1\n00:00:00,500 --> 00:00:01,500\n\344\366\374 5 \200\n' > old.srt
+printf '{10}{30}First\n{35}{45}Second\n{50}{}Last\n' > endless.sub
 wait
 cp a.mp4 "umlaut äöü 100%/clip #1.mp4"
 ff -i song.mp3 -i picture.jpg -map 0 -map 1 -c copy -disposition:v attached_pic -metadata title=Song cover.mp3

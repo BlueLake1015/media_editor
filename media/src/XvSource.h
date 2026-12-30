@@ -24,6 +24,8 @@ public:
     // The next packet with times that start at 0 and do not jump. Its stream_index is the track. False
     // at the end.
     bool read(AVPacket *packet);
+    // Whether subtitles were in an old encoding. They are taken for Windows-1252, as VLC does.
+    bool hadOldText() const { return m_oldText; }
     // To the key frame before this time. A libVLC source is opened again.
     void seek(double seconds);
 
@@ -61,6 +63,7 @@ private:
     int64_t m_offset = 0;        // added to all times, in AV_TIME_BASE
     int64_t m_lastTime = AV_NOPTS_VALUE; // to notice jumps
     std::deque<PacketPtr> m_ahead;       // read already
+    bool m_oldText = false;
 };
 
 } // namespace xv
