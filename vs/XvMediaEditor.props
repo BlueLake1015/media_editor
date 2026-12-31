@@ -15,9 +15,13 @@
     <XvQtDir Condition="'$(XvQtDir)'==''">C:\Qt\6.8.3\msvc2022_64</XvQtDir>
     <XvFFmpegDir Condition="'$(XvFFmpegDir)'==''">$(XvRoot)deps\ffmpeg-win64</XvFFmpegDir>
     <XvVlcDir Condition="'$(XvVlcDir)'==''">$(XvRoot)deps\vlc-3.0.24</XvVlcDir>
+    <XvFluidSynthDir Condition="'$(XvFluidSynthDir)'==''">$(XvRoot)deps\fluidsynth-win64</XvFluidSynthDir>
+    <XvSoundFontDir Condition="'$(XvSoundFontDir)'==''">$(XvRoot)deps\soundfonts</XvSoundFontDir>
     <XvQtDir>$([MSBuild]::EnsureTrailingSlash('$(XvQtDir)'))</XvQtDir>
     <XvFFmpegDir>$([MSBuild]::EnsureTrailingSlash('$(XvFFmpegDir)'))</XvFFmpegDir>
     <XvVlcDir>$([MSBuild]::EnsureTrailingSlash('$(XvVlcDir)'))</XvVlcDir>
+    <XvFluidSynthDir>$([MSBuild]::EnsureTrailingSlash('$(XvFluidSynthDir)'))</XvFluidSynthDir>
+    <XvSoundFontDir>$([MSBuild]::EnsureTrailingSlash('$(XvSoundFontDir)'))</XvSoundFontDir>
     <XvQtDebug Condition="'$(Configuration)'=='Debug'">d</XvQtDebug>
   </PropertyGroup>
   <PropertyGroup>

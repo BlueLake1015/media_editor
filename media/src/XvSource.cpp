@@ -1,6 +1,7 @@
 #include "XvSource.h"
 
 #include "XvCharset.h"
+#include "XvMidi.h"
 #include "XvVlcBridge.h"
 
 #include <algorithm>
@@ -73,6 +74,11 @@ Source::Source(const std::string &url, XvBackend backend, const std::atomic<bool
     const bool disc = isDisc(url);
     const bool readableDisc = parseDvd(url, dvd) && av_find_input_format("dvdvideo");
     std::string error;
+    if (isMidi(pathOrUrl(url))) {
+        openMidi(options.startTime);
+        readInfo();
+        return;
+    }
     if (backend != XvBackend::LibVlc && (!disc || readableDisc)) {
         try {
             openFFmpeg();
@@ -127,6 +133,32 @@ void Source::openFFmpeg()
         fail("This cannot be read", error);
     m_info.backend = XvBackend::FFmpeg;
     m_offset = m_format->start_time != AV_NOPTS_VALUE ? -m_format->start_time : 0;
+    orderTracks();
+}
+
+// The sound comes from the synthesizer in the form of a WAV file
+void Source::openMidi(double startTime)
+{
+    m_format.reset();
+    m_io.reset();
+    if (!m_midi)
+        m_midi = std::make_unique<MidiReader>(pathOrUrl(m_url));
+    m_midi->restart(startTime);
+    constexpr int bufferSize = 64 * 1024;
+    m_io.reset(avio_alloc_context(
+        static_cast<unsigned char *>(av_malloc(bufferSize)), bufferSize, 0, m_midi.get(),
+        [](void *midi, uint8_t *buffer, int size) {
+            const int count = static_cast<MidiReader *>(midi)->read(buffer, size);
+            return count > 0 ? count : count < 0 ? AVERROR_EXTERNAL : AVERROR_EOF;
+        },
+        nullptr, nullptr));
+    AVFormatContext *c = avformat_alloc_context();
+    c->pb = m_io.get();
+    check(avformat_open_input(&c, "", av_find_input_format("wav"), nullptr), "This cannot be played");
+    m_format.reset(c);
+    m_info.backend = XvBackend::FFmpeg;
+    m_offset = std::llround(startTime * AV_TIME_BASE);
+    m_lastTime = AV_NOPTS_VALUE;
     orderTracks();
 }
 
@@ -235,6 +267,13 @@ void Source::readInfo()
     if (m_bridge)
         m_info.duration = m_bridge->duration();
     m_info.bitRate = m_bridge ? 0 : f->bit_rate;
+    if (m_midi) {
+        m_info.midi = true;
+        m_info.container = "midi";
+        m_info.containerName = "MIDI";
+        m_info.duration = m_midi->duration();
+        m_info.bitRate = 0;
+    }
     std::error_code ec;
     const auto size = std::filesystem::file_size(toPath(m_url), ec);
     m_info.size = ec ? 0 : int64_t(size);
@@ -247,11 +286,15 @@ void Source::readInfo()
         t.codec = avcodec_get_name(p->codec_id);
         if (const AVCodecDescriptor *d = avcodec_descriptor_get(p->codec_id); d && d->long_name)
             t.codecName = d->long_name;
+        if (m_midi) {
+            t.codec = "midi";
+            t.codecName = "Notes, played by FluidSynth";
+        }
         t.language = tag(s->metadata, "language");
         if (t.language == "und")
             t.language.clear();
         t.title = tag(s->metadata, "title");
-        t.bitRate = p->bit_rate;
+        t.bitRate = m_midi ? 0 : p->bit_rate;
         t.isDefault = s->disposition & AV_DISPOSITION_DEFAULT;
         t.decodable = avcodec_find_decoder(p->codec_id) != nullptr;
         t.plainText = isPlainText(p);
@@ -347,6 +390,8 @@ bool Source::read(AVPacket *packet)
             continue;
         if (error < 0 && m_interrupt() && !*m_interrupt.abort)
             return false;
+        if (error < 0 && m_midi && !m_midi->error().empty())
+            throw Error(m_midi->error());
         if (error == AVERROR_EXIT)
             throw Cancelled();
         if (error < 0) {
@@ -397,6 +442,10 @@ bool Source::read(AVPacket *packet)
 
 void Source::seek(double seconds)
 {
+    if (m_midi) {
+        openMidi(seconds);
+        return;
+    }
     if (m_bridge) {
         openVlc(seconds);
         return;

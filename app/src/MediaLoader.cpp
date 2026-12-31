@@ -16,7 +16,7 @@
 static const char *const videoTypes = "mp4 mkv avi mov webm ts m2ts mts mpg mpeg vob wmv flv m4v 3gp 3g2 ogv ogm asf divx f4v mxf mpe m2v m1v mpv2 mp2v m2t trp tp "
                                       "rm rmvb dv dvr-ms wtv nsv nuv nut amv bik roq gxf mjpg mjpeg h264 264 h265 265 hevc av1 ivf y4m yuv vro rec tod mod evo ps ty xesc tod mts";
 static const char *const audioTypes = "mp3 m4a aac flac wav ogg opus wma ac3 eac3 dts mka oga aiff aif aifc ape alac amr au awb caf dsf dff mp2 mpa mpc oma ra ram "
-                                      "s3m sid snd spx tak tta voc vqf w64 wv xm it mod mid midi thd truehd mlp adts gsm mpga";
+                                      "s3m sid snd spx tak tta voc vqf w64 wv xm it mod mid midi kar rmi thd truehd mlp adts gsm mpga";
 static const char *const otherTypes = "srt ass ssa vtt sub idx sup gif webp apng iso zip rar 7z m3u m3u8 pls xspf asx wpl cue";
 
 static QStringList patterns(const char *types)

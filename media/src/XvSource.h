@@ -8,6 +8,7 @@
 
 namespace xv {
 
+class MidiReader;
 class VlcBridge;
 
 // An opened file. Whoever opened it, FFmpeg demuxes it, so that everything after this looks alike.
@@ -56,6 +57,7 @@ public:
 private:
     void openFFmpeg();
     void openVlc(double startTime);
+    void openMidi(double startTime);
     void readInfo();
     void orderTracks();
     void skipStray();
@@ -68,6 +70,7 @@ private:
     const Interrupt m_interrupt;
     const std::string m_textEncoding;
     std::unique_ptr<VlcBridge> m_bridge;
+    std::unique_ptr<MidiReader> m_midi;
     std::unique_ptr<AVIOContext, void (*)(AVIOContext *)> m_io;
     InputPtr m_format;
     XvMediaInfo m_info;

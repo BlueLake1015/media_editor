@@ -3,8 +3,12 @@
 #include "Theme.h"
 
 #include <XvMedia/XvCatalog.h>
+#include <XvMedia/XvMidi.h>
 
 #include <QComboBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
 #include <QPushButton>
@@ -49,7 +53,8 @@ static QString describe(const XvTrack &t)
     return parts.join(QStringLiteral(", "));
 }
 
-TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel), m_tree(new QTreeWidget), m_text(new QWidget), m_encoding(new QComboBox), m_sample(new QLabel)
+TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel), m_tree(new QTreeWidget), m_text(new QWidget), m_encoding(new QComboBox), m_sample(new QLabel),
+      m_midi(new QWidget), m_bank(new QLabel)
 {
     m_info->setWordWrap(true);
     m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -95,8 +100,57 @@ TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel),
         if (!m_updating)
             read();
     });
+
+    auto *title = new QLabel(tr("Sound bank for MIDI files"));
+    title->setObjectName(QStringLiteral("heading"));
+    m_bank->setWordWrap(true);
+    m_bank->setTextFormat(Qt::PlainText);
+    auto *note = new QLabel(tr("A MIDI file contains notes. The instruments come from a sound bank (SoundFont, .sf2 or .sf3)."));
+    note->setObjectName(QStringLiteral("hint"));
+    note->setWordWrap(true);
+    auto *choose = new QPushButton(tr("Choose…"));
+    auto *included = new QPushButton(tr("Use the included one"));
+    auto *buttons = new QHBoxLayout;
+    buttons->setSpacing(8);
+    buttons->addWidget(choose);
+    buttons->addWidget(included);
+    auto *midi = new QVBoxLayout(m_midi);
+    midi->setContentsMargins(0, 0, 0, 0);
+    midi->setSpacing(8);
+    midi->addWidget(title);
+    midi->addWidget(m_bank);
+    midi->addLayout(buttons);
+    midi->addWidget(note);
+    layout->addWidget(m_midi);
+    connect(choose, &QPushButton::clicked, this, [this] {
+        const QString file = QFileDialog::getOpenFileName(this, tr("Sound bank for MIDI files"), QFileInfo(QString::fromStdString(XvSoundFont())).path(),
+                                                          tr("Sound banks (*.sf2 *.sf3)") + QStringLiteral(";;") + tr("All files (*)"));
+        if (!file.isEmpty())
+            chooseSoundFont(file);
+    });
+    connect(included, &QPushButton::clicked, this, [this] { chooseSoundFont({}); });
     setSource(nullptr);
 }
+
+void TracksPanel::chooseSoundFont(const QString &path)
+{
+    if (!path.isEmpty() && !XvIsSoundFont(path.toStdString())) {
+        m_bank->setText(tr("%1 is no sound bank.").arg(QFileInfo(path).fileName()));
+        return;
+    }
+    XvSetSoundFont(path.toStdString());
+    showSoundFont();
+    emit soundFontChosen(path);
+}
+
+void TracksPanel::showSoundFont()
+{
+    const QString file = QString::fromStdString(XvSoundFont());
+    m_bank->setText(file.isEmpty() ? tr("None was found") : QFileInfo(file).completeBaseName());
+    m_bank->setToolTip(file);
+}
+
+QString TracksPanel::bank() const { return m_bank->text(); }
 
 void TracksPanel::setSource(const Source *source)
 {
@@ -105,6 +159,7 @@ void TracksPanel::setSource(const Source *source)
     m_id = source ? source->id : 0;
     m_file.clear();
     m_text->hide();
+    m_midi->hide();
     if (!source || !source->isReadable()) {
         m_info->setText(!source ? tr("Choose a file to see its tracks.") : source->state == Source::State::Reading ? tr("Reading…") : source->message);
         m_updating = false;
@@ -135,6 +190,11 @@ void TracksPanel::setSource(const Source *source)
             m_file = source->url;
         m_text->show();
         showSample();
+    }
+
+    if (m_media.midi) {
+        showSoundFont();
+        m_midi->show();
     }
 
     const std::vector<int> used = source->tracks.empty() ? automatic(m_media) : source->tracks;

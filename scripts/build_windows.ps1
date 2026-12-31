@@ -23,7 +23,7 @@ if ($Clips) {
     $env:QT_QPA_PLATFORM = 'offscreen'
     $env:XV_TEST_MEDIA = $Clips
     $cases = @(& "$out\test_media.exe") | ForEach-Object { , @('test_media', $_) }
-    $cases += 'loading', 'archive', 'crop', 'editAndConvert', 'merging', 'formats', 'ownPresets', 'encodings', 'recording', 'stopping' | ForEach-Object { , @('test_app', $_) }
+    $cases += 'loading', 'archive', 'crop', 'editAndConvert', 'merging', 'formats', 'ownPresets', 'encodings', 'recording', 'listening', 'stopping' | ForEach-Object { , @('test_app', $_) }
     $logs = "$out\test-logs"
     New-Item -ItemType Directory -Force $logs | Out-Null
     $waiting = [Collections.Queue]::new($cases)

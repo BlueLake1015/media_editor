@@ -3,7 +3,7 @@
 # The brightness of most clips tells the number of the frame: 16 + number % 200.
 set -euo pipefail
 dir=$1 ffmpeg=$2
-version=10
+version=11
 [ -f "$dir/done-$version" ] && exit 0
 rm -rf "$dir" && mkdir -p "$dir/umlaut äöü 100%" && cd "$dir"
 ff() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -67,6 +67,11 @@ ff -i a.mp4 -map 0 -c copy live.ts # is sent again and again by the server in te
 # Music of a C64, which never ends: a program that starts a tone
 { printf 'PSID\0\2\0\174\0\0\020\0\020\031\0\1\0\1\0\0\0\0'; head -c 102 /dev/zero; printf '\0\020'
   printf '\251\017\215\030\324\251\0\215\005\324\251\360\215\006\324\251\034\215\001\324\251\021\215\004\324\140\140'; } > endless.sid
+# Notes: A4 for a second, then half as fast, a second of silence and A5 for a second. A square wave plays.
+{ printf 'MThd\0\0\0\6\0\0\0\1\1\340MTrk\0\0\0\050'
+  printf '\0\377\121\3\7\241\040\0\300\120\0\220\105\144\207\100\200\105\0\0\377\121\3\017\102\100\203\140\220\121\144\203\140\200\121\0\0\377\057\0'; } > notes.mid
+{ printf 'RIFF\112\0\0\0RMIDdata\076\0\0\0'; cat notes.mid; } > notes.rmi
+head -c 30 notes.mid > damaged.mid
 head -c 30000 /dev/urandom > broken.mp4
 zip -q0 archive.zip a.mp4 b.mp4
 printf '#EXTM3U\na.mp4\nb.mp4\n' > list.m3u

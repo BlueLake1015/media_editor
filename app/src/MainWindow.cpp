@@ -9,6 +9,7 @@
 #include "TracksPanel.h"
 
 #include <XvMedia/XvCatalog.h>
+#include <XvMedia/XvMidi.h>
 
 #include <QAction>
 #include <QApplication>
@@ -178,6 +179,10 @@ MainWindow::MainWindow(QWidget *parent)
         m_model->change(m_current, [&](Source &s) { s.tracks = tracks; });
         if (tracks.empty()) // nothing was left: shows what is used now
             m_tracks->setSource(m_model->find(m_current));
+    });
+    connect(m_tracks, &TracksPanel::soundFontChosen, this, [this](const QString &path) {
+        m_preview->stopPlaying(); // is heard from the next time on
+        settingsFile()->setValue(QStringLiteral("soundFont"), path);
     });
     connect(m_tracks, &TracksPanel::encodingChanged, this, [this](const QString &encoding, bool everywhere) {
         for (const Source &s : QList<Source>(m_model->sources()))
@@ -580,6 +585,7 @@ void MainWindow::load()
     if (auto *splitter = findChild<QSplitter *>(QStringLiteral("splitter")))
         splitter->restoreState(s->value(QStringLiteral("splitter")).toByteArray());
     m_folder->setText(s->value(QStringLiteral("folder")).toString());
+    XvSetSoundFont(s->value(QStringLiteral("soundFont")).toString().toStdString());
     m_presets->choose(QStringLiteral("mp4-h264"));
     m_presets->choose(s->value(QStringLiteral("preset")).toString());
     const QJsonObject changed = QJsonDocument::fromJson(s->value(QStringLiteral("settings")).toByteArray()).object();

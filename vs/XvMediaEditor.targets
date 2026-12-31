@@ -11,6 +11,11 @@
            Text="Qt 6 for MSVC is not in $(XvQtDir). See 'Windows, Visual Studio' in README.md." />
   </Target>
 
+  <Target Name="XvCheckMidi" BeforeTargets="PrepareForBuild" Condition="'$(XvUseVlc)'=='true'">
+    <Warning Condition="!Exists('$(XvFluidSynthDir)libfluidsynth-3.dll') Or !Exists('$(XvSoundFontDir)')"
+             Text="MIDI files will not open: FluidSynth is not in $(XvFluidSynthDir) or there is no sound bank in $(XvSoundFontDir). See 'Windows, Visual Studio' in README.md." />
+  </Target>
+
   <!-- moc and rcc. Every header and source file of the project with Q_OBJECT and every .qrc
        file is found here. The results are compiled together as mocs.cpp. -->
   <ItemGroup Condition="'$(XvUseQt)'=='true'">
@@ -46,17 +51,21 @@
     <RemoveDir Directories="$(XvMocDir)" />
   </Target>
 
-  <!-- DLLs that XvMedia needs. Of VLC's plugins, those for its own interface, for showing and
-       playing stay out: libVLC only opens the sources here and hands them on. -->
+  <!-- DLLs that XvMedia needs. Of VLC's plugins, those for its own interface and for showing
+       pictures stay out: libVLC opens the sources here, hands them on and plays sound. -->
   <Target Name="XvCopyLibraries" AfterTargets="Link" Condition="'$(XvUseVlc)'=='true'">
     <ItemGroup>
       <XvDll Include="$(XvFFmpegDir)bin\*.dll" />
       <XvDll Include="$(XvVlcDir)libvlc.dll;$(XvVlcDir)libvlccore.dll" />
       <XvVlcPlugin Include="$(XvVlcDir)plugins\**\*.dll"
-                   Exclude="$(XvVlcDir)plugins\audio_output\**;$(XvVlcDir)plugins\control\**;$(XvVlcDir)plugins\d3d*\**;$(XvVlcDir)plugins\gui\**;$(XvVlcDir)plugins\notify\**;$(XvVlcDir)plugins\services_discovery\**;$(XvVlcDir)plugins\video_output\**;$(XvVlcDir)plugins\video_splitter\**;$(XvVlcDir)plugins\visualization\**;$(XvVlcDir)plugins\misc\libaudioscrobbler_plugin.dll;$(XvVlcDir)plugins\misc\libaddons*_plugin.dll" />
+                   Exclude="$(XvVlcDir)plugins\control\**;$(XvVlcDir)plugins\d3d*\**;$(XvVlcDir)plugins\gui\**;$(XvVlcDir)plugins\notify\**;$(XvVlcDir)plugins\services_discovery\**;$(XvVlcDir)plugins\video_output\**;$(XvVlcDir)plugins\video_splitter\**;$(XvVlcDir)plugins\visualization\**;$(XvVlcDir)plugins\misc\libaudioscrobbler_plugin.dll;$(XvVlcDir)plugins\misc\libaddons*_plugin.dll" />
       <XvVlcLua Include="$(XvVlcDir)lua\playlist\**\*" />
+      <XvDll Include="$(XvFluidSynthDir)*.dll" />
+      <XvLicence Include="$(XvFluidSynthDir)*LICENSE.txt" />
+      <XvSoundFont Include="$(XvSoundFontDir)*" />
     </ItemGroup>
     <Copy SourceFiles="@(XvDll)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+    <Copy SourceFiles="@(XvSoundFont)" DestinationFolder="$(OutDir)soundfonts" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(XvVlcPlugin)" DestinationFiles="@(XvVlcPlugin->'$(OutDir)plugins\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="@(XvVlcLua)" DestinationFiles="@(XvVlcLua->'$(OutDir)lua\playlist\%(RecursiveDir)%(Filename)%(Extension)')" SkipUnchangedFiles="true" />
     <Copy SourceFiles="$(XvVlcDir)COPYING.txt;$(XvVlcDir)AUTHORS.txt" DestinationFiles="$(OutDir)licenses\VLC-COPYING.txt;$(OutDir)licenses\VLC-AUTHORS.txt" SkipUnchangedFiles="true" />

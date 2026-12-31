@@ -48,6 +48,8 @@
     <ClInclude Include="..\media\include\XvMedia\XvCatalog.h" />
     <ClInclude Include="..\media\include\XvMedia\XvExport.h" />
     <ClInclude Include="..\media\include\XvMedia\XvMediaInfo.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvMidi.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvPlayer.h" />
     <ClInclude Include="..\media\include\XvMedia\XvPreview.h" />
     <ClInclude Include="..\media\include\XvMedia\XvSettings.h" />
     <ClInclude Include="..\media\include\XvMedia\XvTranscoder.h" />
@@ -57,10 +59,12 @@
     <ClInclude Include="..\media\src\XvEncoder.h" />
     <ClInclude Include="..\media\src\XvFFmpeg.h" />
     <ClInclude Include="..\media\src\XvGeometry.h" />
+    <ClInclude Include="..\media\src\XvMidi.h" />
     <ClInclude Include="..\media\src\XvMuxer.h" />
     <ClInclude Include="..\media\src\XvQueue.h" />
     <ClInclude Include="..\media\src\XvSource.h" />
     <ClInclude Include="..\media\src\XvVideoChain.h" />
+    <ClInclude Include="..\media\src\XvVlc.h" />
     <ClInclude Include="..\media\src\XvVlcBridge.h" />
   </ItemGroup>
   <ItemGroup>
@@ -70,7 +74,9 @@
     <ClCompile Include="..\media\src\XvEncoder.cpp" />
     <ClCompile Include="..\media\src\XvFFmpeg.cpp" />
     <ClCompile Include="..\media\src\XvGeometry.cpp" />
+    <ClCompile Include="..\media\src\XvMidi.cpp" />
     <ClCompile Include="..\media\src\XvMuxer.cpp" />
+    <ClCompile Include="..\media\src\XvPlayer.cpp" />
     <ClCompile Include="..\media\src\XvPresets.cpp" />
     <ClCompile Include="..\media\src\XvPreview.cpp" />
     <ClCompile Include="..\media\src\XvSource.cpp" />

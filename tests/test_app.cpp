@@ -10,6 +10,7 @@
 #include "TracksPanel.h"
 
 #include <XvMedia/XvCatalog.h>
+#include <XvMedia/XvMidi.h>
 #include <XvMedia/XvPreview.h>
 
 #include <QComboBox>
@@ -17,9 +18,11 @@
 #include <QMimeData>
 #include <QPushButton>
 #include <QSignalSpy>
+#include <QSlider>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTemporaryDir>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QTimer>
 #include <QtNetwork/QTcpServer>
@@ -93,6 +96,7 @@ private slots:
     void initTestCase()
     {
         QStandardPaths::setTestModeEnabled(true);
+        qputenv("XV_AUDIO_OUTPUT", "adummy"); // also works without a sound card
         QCoreApplication::setApplicationName(QStringLiteral("XvMediaEditorTest-%1").arg(QCoreApplication::applicationPid()));
         Theme::apply(*qApp);
         m_media = qEnvironmentVariable("XV_TEST_MEDIA");
@@ -368,6 +372,56 @@ private slots:
         QVERIFY2(info.duration > 1 && info.tracks.size() == 2, qPrintable(QString::number(info.duration)));
         QVERIFY(std::abs(result(1).duration - 2) < 0.1);
         QVERIFY(!m_window->finishButton()->isVisible());
+    }
+
+    void listening()
+    {
+        std::string reason;
+        if (!XvMidiWorks(&reason))
+            QSKIP(reason.c_str());
+        add({QStringLiteral("notes.mid"), QStringLiteral("a.mp4"), QStringLiteral("song.mp3")});
+        PreviewPanel *preview = m_window->preview();
+        TracksPanel *tracks = m_window->tracksPanel();
+        m_window->tabs()->setCurrentWidget(tracks);
+        QVERIFY(source(0).info.midi && preview->playButton()->isVisible() && preview->slider()->isEnabled());
+        QCOMPARE(preview->slider()->value(), 0);
+        preview->playButton()->click();
+        QTRY_VERIFY_WITH_TIMEOUT(preview->slider()->value() > 500, 15000);
+        shot(QStringLiteral("listening"));
+        QCOMPARE(preview->player()->state(), XvPlayer::State::Playing);
+        preview->playButton()->click();
+        QTRY_COMPARE(preview->player()->state(), XvPlayer::State::Paused);
+        preview->slider()->setValue(3000);
+        QTest::qWait(300);
+        preview->playButton()->click();
+        QTRY_VERIFY(preview->slider()->value() > 3200);
+        QTRY_COMPARE_WITH_TIMEOUT(preview->player()->state(), XvPlayer::State::Stopped, 10000); // the end
+        QTRY_COMPARE(preview->slider()->value(), 0);
+
+        // Another file ends it, and a video has no button
+        preview->playButton()->click();
+        QTRY_VERIFY(preview->slider()->value() > 300);
+        choose(1);
+        QCOMPARE(preview->player()->state(), XvPlayer::State::Stopped);
+        QVERIFY(!preview->playButton()->isVisible());
+        choose(2);
+        preview->playButton()->click();
+        QTRY_VERIFY(preview->slider()->value() > 300);
+        preview->stopPlaying();
+
+        // The sound bank
+        choose(0);
+        const QString included = tracks->bank();
+        QVERIFY(!included.isEmpty());
+        tracks->chooseSoundFont(clip(QStringLiteral("a.mp4")));
+        QVERIFY(tracks->bank().contains(QStringLiteral("a.mp4")) && XvSoundFont().find("a.mp4") == std::string::npos);
+        tracks->chooseSoundFont({});
+        QCOMPARE(tracks->bank(), included);
+
+        m_window->presetPanel()->choose(QStringLiteral("mp3-320"));
+        convert();
+        QCOMPARE(source(0).state, Source::State::Done);
+        QVERIFY(std::abs(result(0).duration - 5) < 0.2);
     }
 
     void stopping()

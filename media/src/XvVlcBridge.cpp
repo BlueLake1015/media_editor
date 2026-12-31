@@ -96,22 +96,19 @@ std::vector<XvEntry> VlcBridge::entries(const std::string &) { return {}; }
 
 #else
 
+#include "XvVlc.h"
+
 #include <condition_variable>
 #include <mutex>
 #include <thread>
 
 #ifdef _WIN32
 #include <windows.h>
-#ifdef _MSC_VER // the headers of libVLC expect it
-#include <BaseTsd.h>
-typedef SSIZE_T ssize_t;
-#endif
 #else
 #include <fcntl.h>
 #include <poll.h>
 #include <unistd.h>
 #endif
-#include <vlc/vlc.h>
 
 using namespace std::chrono_literals;
 
@@ -247,15 +244,6 @@ libvlc_instance_t *instance()
     return vlc;
 }
 
-struct MediaRelease {
-    void operator()(libvlc_media_t *m) const { libvlc_media_release(m); }
-};
-struct PlayerRelease {
-    void operator()(libvlc_media_player_t *p) const { libvlc_media_player_release(p); }
-};
-using MediaPtr = std::unique_ptr<libvlc_media_t, MediaRelease>;
-using PlayerPtr = std::unique_ptr<libvlc_media_player_t, PlayerRelease>;
-
 std::string mrlOf(libvlc_media_t *media)
 {
     char *mrl = libvlc_media_get_mrl(media);
@@ -264,19 +252,7 @@ std::string mrlOf(libvlc_media_t *media)
     return s;
 }
 
-MediaPtr makeMedia(const std::string &url)
-{
-    if (url.find("://") != std::string::npos)
-        return MediaPtr(libvlc_media_new_location(instance(), url.c_str()));
-#ifdef _WIN32
-    std::string path = url;
-    std::replace(path.begin(), path.end(), '/', '\\');
-#else
-    std::error_code ec;
-    const std::string path = fs::absolute(fs::path(url), ec).string();
-#endif
-    return MediaPtr(libvlc_media_new_path(instance(), path.c_str()));
-}
+MediaPtr makeMedia(const std::string &url) { return xv::makeMedia(instance(), url); }
 
 // Runs a media player until the end or an error
 class Runner {

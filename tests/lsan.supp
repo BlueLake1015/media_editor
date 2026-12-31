@@ -3,3 +3,5 @@ leak:libvlc
 leak:libvlccore
 leak:libfontconfig
 leak:libdbus
+# FluidSynth of Ubuntu starts it anew for every synthesizer; about 2 kB stay each time
+leak:libinstpatch

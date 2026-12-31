@@ -2,6 +2,8 @@ add_library(XvMedia SHARED
   include/XvMedia/XvCatalog.h
   include/XvMedia/XvExport.h
   include/XvMedia/XvMediaInfo.h
+  include/XvMedia/XvMidi.h
+  include/XvMedia/XvPlayer.h
   include/XvMedia/XvPreview.h
   include/XvMedia/XvSettings.h
   include/XvMedia/XvTranscoder.h
@@ -17,8 +19,11 @@ add_library(XvMedia SHARED
   src/XvFFmpeg.h
   src/XvGeometry.cpp
   src/XvGeometry.h
+  src/XvMidi.cpp
+  src/XvMidi.h
   src/XvMuxer.cpp
   src/XvMuxer.h
+  src/XvPlayer.cpp
   src/XvPresets.cpp
   src/XvPreview.cpp
   src/XvQueue.h
@@ -27,6 +32,7 @@ add_library(XvMedia SHARED
   src/XvTranscoder.cpp
   src/XvVideoChain.cpp
   src/XvVideoChain.h
+  src/XvVlc.h
   src/XvVlcBridge.cpp
   src/XvVlcBridge.h)
 add_library(Xv::XvMedia ALIAS XvMedia)
@@ -49,6 +55,7 @@ if(UNIX)
   target_link_options(XvMedia INTERFACE "$<BUILD_INTERFACE:LINKER:-rpath-link,${ffmpeg_dir}>")
 endif()
 
+target_link_libraries(XvMedia PRIVATE ${CMAKE_DL_LIBS}) # FluidSynth is loaded when it is needed
 if(NOT WIN32)
   find_package(Iconv REQUIRED) # old encodings of subtitles; a part of most C libraries
   target_link_libraries(XvMedia PRIVATE Iconv::Iconv)
@@ -63,6 +70,16 @@ if(XV_WITH_LIBVLC)
   endif()
   target_link_libraries(XvMedia PRIVATE LibVLC::LibVLC)
   target_compile_definitions(XvMedia PRIVATE XV_HAVE_LIBVLC)
+endif()
+
+# The sound bank for MIDI files. Without it that of the system is used.
+file(GLOB sound_banks "${PROJECT_SOURCE_DIR}/deps/soundfonts/*")
+if(sound_banks)
+  if(NOT EXISTS "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/soundfonts")
+    file(MAKE_DIRECTORY "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}")
+    file(CREATE_LINK "${PROJECT_SOURCE_DIR}/deps/soundfonts" "${CMAKE_LIBRARY_OUTPUT_DIRECTORY}/soundfonts" COPY_ON_ERROR SYMBOLIC)
+  endif()
+  install(FILES ${sound_banks} DESTINATION "${CMAKE_INSTALL_DATADIR}/xvmediaeditor/soundfonts")
 endif()
 
 install(TARGETS XvMedia

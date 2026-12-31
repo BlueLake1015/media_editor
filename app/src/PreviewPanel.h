@@ -3,6 +3,7 @@
 #include "PreviewCanvas.h"
 #include "SourceList.h"
 
+#include <XvMedia/XvPlayer.h>
 #include <XvMedia/XvPreview.h>
 
 #include <QThread>
@@ -14,6 +15,7 @@ class QButtonGroup;
 class QLabel;
 class QPushButton;
 class QSlider;
+class QToolButton;
 
 struct PreviewRequest {
     int serial = 0;
@@ -42,7 +44,7 @@ private:
     std::unique_ptr<XvPreview> m_preview;
 };
 
-// The picture of the chosen file with a time slider
+// The picture of the chosen file with a time slider. Files without a picture can be listened to.
 class PreviewPanel : public QWidget {
     Q_OBJECT
 public:
@@ -55,7 +57,12 @@ public:
     void setMode(Mode mode);
     void setCropAspect(double aspect) { m_canvas->setCropAspect(aspect); }
     PreviewCanvas *canvas() const { return m_canvas; }
-    QImage picture() const { return m_picture; } // for tests
+    void stopPlaying();
+    // For tests
+    QImage picture() const { return m_picture; }
+    QToolButton *playButton() const { return m_play; }
+    QSlider *slider() const { return m_slider; }
+    XvPlayer *player() const { return m_player.get(); }
 
 signals:
     void cropChanged(const XvCrop &crop);
@@ -66,14 +73,18 @@ private:
     void refresh();
     void send();
     void updateTime();
+    void playOrPause();
+    void followPlayer();
 
     PreviewCanvas *m_canvas;
+    QToolButton *m_play;
     QSlider *m_slider;
     QLabel *m_time, *m_size;
     QButtonGroup *m_modes;
     QThread m_thread;
     PreviewWorker *m_worker;
-    QTimer m_delay;
+    QTimer m_delay, m_watch;
+    std::unique_ptr<XvPlayer> m_player; // made when it is needed
     Mode m_mode = Result;
     int m_serial = 0;
 
@@ -81,7 +92,7 @@ private:
     QString m_url;
     double m_duration = 0;
     XvTrack m_track;
-    bool m_hasVideo = false;
+    bool m_hasVideo = false, m_hasSound = false; // sound: and no video
     XvEdit m_edit;
     XvOutputSettings m_output;
     QImage m_picture;

@@ -16,6 +16,7 @@ and Qt 6.
 | **Edit** | Crop with the mouse or in pixels, resize (keep shape, black borders, fill, stretch), logo with position, size and opacity. The preview is made by the same filters as the file. |
 | **Merge** | *Join*: one after another, even if size, frame rate, codec or channels differ. *Combine*: the video of one file with the sound or subtitles of others. |
 | **Record** | Live streams and other sources without an end: *Stop and save* ends the file where it is and keeps it. This also works for everything else. |
+| **Listen** | Music, MIDI files and other sources without video can be played before they are converted. |
 | **Encoding** | Quality or bit rate, two passes, speed, tune, profile, level, pixel format, GOP, B-frames, peak rate, frame rate, sample rate, channels, and every option of the encoder as `name=value`. Own presets can be saved. |
 
 A phone's rotation, interlaced video, non-square pixels and HDR are taken care of: HDR stays in 10 bit
@@ -28,7 +29,8 @@ FFmpeg opens a source if it can. libVLC does the rest: archives (ZIP, RAR, 7z), 
 SMB, NFS and other network sources, playlists and whatever else VLC plays. It hands the original data on in
 a Matroska stream, so that quality is not lost and copying works here, too. An archive, playlist or disc
 is replaced by its entries.
-MIDI files need a sound bank, which neither FFmpeg nor VLC contains, so they cannot be converted.
+MIDI files (`.mid`, `.kar`, `.rmi`) contain notes instead of sound. FluidSynth plays them with the instruments of a
+sound bank; that of MuseScore is included, and the tab *Tracks* takes any other one (`.sf2`, `.sf3`).
 Teletext is only kept when the result is an MPEG transport stream.
 
 Subtitles that are not in UTF-8 are taken for Windows-1252. The tab *Tracks* offers other encodings (Cyrillic,
@@ -59,7 +61,7 @@ Ubuntu 24.04 or later. `fetch_deps.sh` downloads FFmpeg 9.1 with all encoders in
 FFmpeg of the system is used, which has to be 6.1 or later and has fewer and older encoders.
 
 ```bash
-sudo apt install build-essential cmake ninja-build pkg-config qt6-base-dev libgl-dev libvlc-dev vlc-plugin-base
+sudo apt install build-essential cmake ninja-build pkg-config qt6-base-dev libgl-dev libvlc-dev vlc-plugin-base libfluidsynth3
 scripts/fetch_deps.sh linux        # or: libavcodec-dev libavformat-dev libavfilter-dev libswscale-dev libswresample-dev
 cmake --preset release
 cmake --build --preset release
@@ -71,14 +73,16 @@ build/bin/XvMediaEditor
 ### Windows, Visual Studio 2022 or 2026
 
 Open `XvMediaEditor_vs2022.sln` or `XvMediaEditor_vs2026.sln` and build. Neither CMake nor an extension for Qt is
-needed. These libraries have to be there; `scripts/fetch_deps.sh windows` (Git Bash with CMake, or Linux) downloads the
-last two:
+needed. These libraries have to be there; `scripts/fetch_deps.sh windows` (Git Bash with CMake, or Linux) downloads all
+but Qt:
 
 | Library | Expected in | Property |
 |---|---|---|
 | Qt 6 for MSVC, x64 | `C:\Qt\6.8.3\msvc2022_64` | `XvQtDir` |
 | FFmpeg, "gpl-shared" build | `deps\ffmpeg-win64` | `XvFFmpegDir` |
 | libVLC: the unpacked `vlc-3.0.24-win64.7z` of videolan.org (the `.zip` has no `sdk`) | `deps\vlc-3.0.24` | `XvVlcDir` |
+| FluidSynth, for MIDI files | `deps\fluidsynth-win64` | `XvFluidSynthDir` |
+| A sound bank, for MIDI files | `deps\soundfonts` | `XvSoundFontDir` |
 
 For other places set environment variables with the names of the properties, or write them into `vs\local.props`,
 which git ignores. The result is in `out\vs2022\Release` or `out\vs2026\Release` and runs from there.
@@ -128,6 +132,7 @@ if (transcoder.run([](const XvProgress &p) { std::printf("%.0f %%\n", p.fraction
 | [XvTranscoder.h](media/include/XvMedia/XvTranscoder.h) | Jobs: inputs, merging, progress, cancelling, ending early |
 | [XvSettings.h](media/include/XvMedia/XvSettings.h) | Edits and all encoding parameters |
 | [XvCatalog.h](media/include/XvMedia/XvCatalog.h) | Containers, encoders with their parameters, presets |
+| [XvMidi.h](media/include/XvMedia/XvMidi.h), [XvPlayer.h](media/include/XvMedia/XvPlayer.h) | Sound bank for MIDI files, listening to a file |
 | [XvMediaInfo.h](media/include/XvMedia/XvMediaInfo.h), [XvPreview.h](media/include/XvMedia/XvPreview.h) | What a file contains, single pictures |
 
 How a file is made (one thread per box; [XvTranscoder.cpp](media/src/XvTranscoder.cpp)):
@@ -159,4 +164,5 @@ preset and every pair of container and encoder is converted once.
 The FFmpeg of `fetch_deps.sh` contains x264, x265 and other parts under the GPL (version 3), and so do some of VLC's
 plugins. A package with them can only be passed on under the terms of the GPL. With an LGPL build of FFmpeg
 (`FFMPEG_ROOT`) and without these plugins, the LGPL of Qt, FFmpeg and libVLC applies. H.264, H.265, H.266 and AAC are
-covered by patents in some countries.
+covered by patents in some countries. FluidSynth and libsndfile are under the LGPL 2.1, the sound bank
+MuseScore_General under the MIT licence.

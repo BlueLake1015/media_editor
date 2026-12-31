@@ -1,6 +1,8 @@
 // test_media <case> <directory with the clips>        one test, see the end of the file
 // test_media convert <preset> <output> <input>...     for trying things out
 #include "XvMedia/XvCatalog.h"
+#include "XvMedia/XvMidi.h"
+#include "XvMedia/XvPlayer.h"
 #include "XvMedia/XvPreview.h"
 #include "XvMedia/XvTranscoder.h"
 
@@ -961,6 +963,102 @@ static void testFinish()
     CHECK(d.error.empty() && double(d.sound.size()) / std::max(1, d.rate) >= 2 && loudness(d, 0.5, 1.5) > 0.01, "endless: %zu", d.sound.size());
 }
 
+// How strong this frequency is, compared with everything
+static double tone(const Decoded &d, double frequency, double from, double to)
+{
+    double re = 0, im = 0, all = 0;
+    const auto first = size_t(from * d.rate), last = std::min(size_t(to * d.rate), d.sound.size());
+    for (size_t i = first; i < last; ++i) {
+        const double angle = 2 * 3.14159265358979 * frequency * double(i) / d.rate;
+        re += double(d.sound[i]) * std::cos(angle);
+        im += double(d.sound[i]) * std::sin(angle);
+        all += double(d.sound[i]) * double(d.sound[i]);
+    }
+    return all > 0 ? 2 * (re * re + im * im) / all / double(last - first) : 0;
+}
+
+static void testMidi()
+{
+    std::string reason;
+    if (!XvMidiWorks(&reason)) {
+        std::printf("skipped: %s\n", reason.c_str());
+        return;
+    }
+    std::printf("%s\n", XvSoundFont().c_str());
+    XvMediaInfo info;
+    std::string error;
+    CHECK(XvProbe(media + "/notes.mid", info, error) && info.midi && info.tracks.size() == 1 && info.tracks[0].codec == "midi", "%s", error.c_str());
+    CHECK(near(info.duration, 5, 0.05), "%g s", info.duration); // and two seconds to fade away
+    for (const char *name : {"notes.mid", "notes.rmi"}) {
+        const Decoded d = convert(job({name}, XvCatalog::preset("flac")->settings, std::string(name) + ".flac"));
+        CHECK(near(double(d.sound.size()) / std::max(1, d.rate), 5, 0.05) && d.channels == 2, "%s: %zu", name, d.sound.size());
+        const double a4 = tone(d, 440, 0.2, 0.9), a5 = tone(d, 880, 2.2, 2.9);
+        CHECK(a4 > 0.01 && a4 > 20 * tone(d, 466.16, 0.2, 0.9) && a4 > 20 * tone(d, 415.3, 0.2, 0.9), "%s: A4 %g", name, a4);
+        CHECK(a5 > 0.01 && a5 > 20 * tone(d, 440, 2.2, 2.9), "%s: A5 %g", name, a5);
+        CHECK(loudness(d, 0.2, 0.9) > 0.01 && loudness(d, 1.7, 1.95) < loudness(d, 0.2, 0.9) / 10, "%s: %g, then %g", name, loudness(d, 0.2, 0.9), loudness(d, 1.7, 1.95));
+        CHECK(loudness(d, 4.9, 5) < 0.001, "%s: ends with %g", name, loudness(d, 4.9, 5));
+    }
+    CHECK(convert(job({"notes.mid"}, XvCatalog::preset("mp3-320")->settings, "notes.mp3")).channels == 2, "MP3");
+    CHECK(!XvProbe(media + "/damaged.mid", info, error) && !error.empty(), "damaged");
+    // Another sound bank, and one that is none
+    XvSetSoundFont(media + "/broken.mp4");
+    CHECK(!run(job({"notes.mid"}, XvCatalog::preset("flac")->settings, "none.flac")) && lastError.find("sound bank") != std::string::npos, "%s", lastError.c_str());
+    XvSetSoundFont({});
+}
+
+static void testPlayer()
+{
+    using State = XvPlayer::State;
+    const auto wait = [](int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); };
+    const auto until = [&](XvPlayer &p, auto ready) {
+        for (int i = 0; i < 1000 && !ready() && p.state() != State::Failed; ++i)
+            wait(10);
+        return ready();
+    };
+    std::vector<std::string> files = {"long.mp4"};
+    if (XvMidiWorks())
+        files.push_back("notes.mid");
+    for (const std::string &file : files) {
+        const char *name = file.c_str();
+        // What would be heard goes into a file
+        const std::string heard = out + "/" + file + ".wav";
+        {
+            XvPlayer p({"--aout=afile", "--audiofile-file=" + heard});
+            p.open(media + "/" + file);
+            CHECK(p.state() == State::Stopped, "%s", name);
+            p.play();
+            CHECK(until(p, [&] { return p.position() > 0.5; }), "%s: %g s, %s", name, p.position(), p.error().c_str());
+            if (file != "long.mp4")
+                CHECK(until(p, [&] { return p.state() == State::Stopped; }) && p.position() == 0, "%s does not end", name);
+        }
+        const Decoded d = decode(heard);
+        CHECK(d.error.empty() && tone(d, file == "long.mp4" ? 300 : 440, 0.3, 0.45) > 0.2, "%s: %s, %g", name, d.error.c_str(), tone(d, 440, 0.3, 0.45));
+
+        XvPlayer p({"--aout=adummy"});
+        p.open(media + "/" + file);
+        p.play();
+        CHECK(until(p, [&] { return p.position() > 0.3; }) && near(p.duration(), file == "long.mp4" ? 20 : 5, 0.1), "%s: %g s", name, p.duration());
+        p.pause();
+        CHECK(until(p, [&] { return p.state() == State::Paused; }), "%s: pause", name);
+        const double at = p.position();
+        wait(400);
+        CHECK(near(p.position(), at, 0.05), "%s goes on: %g, %g", name, at, p.position());
+        p.play();
+        CHECK(until(p, [&] { return p.position() > at + 0.2; }), "%s does not go on", name);
+        p.seek(2);
+        CHECK(until(p, [&] { return p.position() > 2.1; }) && p.position() < 4, "%s: seek %g", name, p.position());
+        p.stop();
+        CHECK(p.state() == State::Stopped && p.position() == 0, "%s: stop", name);
+        p.seek(1.5); // chosen before it begins
+        p.play();
+        CHECK(p.position() == 1.5 && until(p, [&] { return p.position() > 1.7; }) && p.position() < 2.6, "%s: from %g", name, p.position());
+    }
+    XvPlayer p({"--aout=adummy"});
+    p.open(media + "/nothing.mp3");
+    p.play();
+    CHECK(until(p, [&] { return p.state() != State::Playing; }) && !p.error().empty(), "missing");
+}
+
 static void testErrors()
 {
     CHECK(!run(job({"nothing.mp4"}, lossless(), "e.mkv")) && !lastError.empty(), "missing");
@@ -1056,7 +1154,7 @@ int main(int argc, char **argv)
         {"probe", testProbe},     {"presets", testPresets}, {"copy", testCopy},   {"tracks", testTracks},   {"crop", testCrop},
         {"resize", testResize},   {"logo", testLogo},       {"deinterlace", testDeinterlace},       {"join", testJoin},   {"sync", testSync},       {"combine", testCombine},
         {"rates", testRates},     {"audio", testAudio},     {"hdr", testHdr},     {"vlc", testVlc},         {"preview", testPreview},
-        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"encodings", testEncodings}, {"finish", testFinish}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
+        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"midi", testMidi}, {"player", testPlayer}, {"encodings", testEncodings}, {"finish", testFinish}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
         {"matrix2", [] { testMatrix(2, 4); }}, {"matrix3", [] { testMatrix(3, 4); }},
         {"bitrate_libx264", [] { testBitrate("libx264"); }}, {"bitrate_libx265", [] { testBitrate("libx265"); }},
         {"bitrate_libvpx-vp9", [] { testBitrate("libvpx-vp9"); }}, {"bitrate_mpeg4", [] { testBitrate("mpeg4"); }},

@@ -1,5 +1,6 @@
 #include "PreviewPanel.h"
 
+#include "Icons.h"
 #include "MediaLoader.h"
 #include "Theme.h"
 
@@ -8,6 +9,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QSlider>
+#include <QToolButton>
 #include <QVBoxLayout>
 
 #include <algorithm>
@@ -32,7 +34,7 @@ void PreviewWorker::render(const PreviewRequest &r)
 }
 
 PreviewPanel::PreviewPanel(QWidget *parent)
-    : QWidget(parent), m_canvas(new PreviewCanvas), m_slider(new QSlider(Qt::Horizontal)), m_time(new QLabel), m_size(new QLabel),
+    : QWidget(parent), m_canvas(new PreviewCanvas), m_play(new QToolButton), m_slider(new QSlider(Qt::Horizontal)), m_time(new QLabel), m_size(new QLabel),
       m_modes(new QButtonGroup(this)), m_worker(new PreviewWorker)
 {
     qRegisterMetaType<PreviewRequest>();
@@ -72,6 +74,10 @@ PreviewPanel::PreviewPanel(QWidget *parent)
     bottom->setSpacing(12);
     m_slider->setRange(0, 1000);
     m_time->setObjectName(QStringLiteral("hint"));
+    m_play->setIcon(icon(Icon::Start));
+    m_play->setToolTip(tr("Listen"));
+    m_play->setAccessibleName(tr("Listen"));
+    bottom->addWidget(m_play);
     bottom->addWidget(m_slider, 1);
     bottom->addWidget(m_time);
 
@@ -85,8 +91,10 @@ PreviewPanel::PreviewPanel(QWidget *parent)
     connect(m_modes, &QButtonGroup::idClicked, this, [this](int mode) { setMode(Mode(mode)); });
     connect(m_slider, &QSlider::valueChanged, this, [this] {
         updateTime();
-        m_delay.start(30);
+        m_delay.start(m_hasSound ? 150 : 30);
     });
+    connect(m_play, &QToolButton::clicked, this, &PreviewPanel::playOrPause);
+    connect(&m_watch, &QTimer::timeout, this, &PreviewPanel::followPlayer);
     connect(m_canvas, &PreviewCanvas::cropChanged, this, &PreviewPanel::cropChanged);
     connect(m_canvas, &PreviewCanvas::logoChanged, this, &PreviewPanel::logoChanged);
     m_delay.setSingleShot(true);
@@ -113,7 +121,9 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
     const int id = source ? source->id : 0;
     const bool other = id != m_id;
     m_id = id;
-    m_hasVideo = false;
+    if (other)
+        stopPlaying();
+    m_hasVideo = m_hasSound = false;
     m_output = output;
     if (source && source->isReadable()) {
         m_url = source->url;
@@ -122,20 +132,22 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
             m_track = *v;
             m_hasVideo = true;
         }
+        m_hasSound = !m_hasVideo && source->info.best(XvTrackType::Audio);
         if (other || m_duration != source->info.duration) {
             m_duration = source->info.duration;
             const QSignalBlocker blocker(m_slider);
             m_slider->setRange(0, std::max(1, int(m_duration * 1000)));
-            m_slider->setValue(int(std::min(m_duration * 0.1, 30.0) * 1000)); // the first picture is often black
+            m_slider->setValue(m_hasSound ? 0 : int(std::min(m_duration * 0.1, 30.0) * 1000)); // the first picture is often black
         }
     } else if (other) {
         m_duration = 0;
     }
     if (other)
         m_picture = {};
-    m_slider->setEnabled(m_hasVideo && m_duration > 0);
+    m_play->setVisible(m_hasSound);
+    m_slider->setEnabled((m_hasVideo || m_hasSound) && m_duration > 0);
     m_slider->setPageStep(int(std::max(1000.0, m_duration * 50)));
-    m_slider->setSingleStep(m_hasVideo && m_track.frameRate > 0 ? int(std::lround(1000 / m_track.frameRate)) : 40);
+    m_slider->setSingleStep(m_hasSound ? 5000 : m_hasVideo && m_track.frameRate > 0 ? int(std::lround(1000 / m_track.frameRate)) : 40);
     for (QAbstractButton *b : m_modes->buttons())
         b->setEnabled(m_hasVideo);
     updateTime();
@@ -145,6 +157,8 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
         m_canvas->showMessage(tr("Reading…"));
     else if (source->state == Source::State::Unreadable)
         m_canvas->showMessage(source->message);
+    else if (m_hasSound)
+        m_canvas->showMessage(source->title);
     else if (!m_hasVideo)
         m_canvas->showMessage(tr("This file has no video"));
     refresh();
@@ -152,7 +166,57 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
 
 void PreviewPanel::updateTime()
 {
-    m_time->setText(m_hasVideo ? formatTime(m_slider->value() / 1000.0, true) + QStringLiteral(" / ") + formatTime(m_duration, true) : QString());
+    // Without a known end, for example internet radio, the slider cannot tell the time
+    const double now = m_hasSound && m_duration <= 0 && m_player ? m_player->position() : m_slider->value() / 1000.0;
+    m_time->setText(m_hasVideo || m_hasSound ? formatTime(now, true) + (m_duration > 0 ? QStringLiteral(" / ") + formatTime(m_duration, true) : QString()) : QString());
+}
+
+void PreviewPanel::playOrPause()
+{
+    if (!m_hasSound)
+        return;
+    if (m_player && m_player->state() == XvPlayer::State::Playing) {
+        m_player->pause();
+    } else {
+        if (!m_player) {
+            std::vector<std::string> options;
+            if (const QString output = qEnvironmentVariable("XV_AUDIO_OUTPUT"); !output.isEmpty())
+                options.push_back("--aout=" + output.toStdString()); // "adummy" for the tests
+            m_player = std::make_unique<XvPlayer>(options);
+        }
+        if (m_player->state() != XvPlayer::State::Paused) {
+            m_player->open(m_url.toStdString());
+            m_player->seek(m_slider->value() / 1000.0);
+        }
+        m_player->play();
+    }
+    m_watch.start(100);
+    followPlayer();
+}
+
+void PreviewPanel::followPlayer()
+{
+    const XvPlayer::State state = m_player ? m_player->state() : XvPlayer::State::Stopped;
+    const bool playing = state == XvPlayer::State::Playing;
+    m_play->setIcon(icon(playing ? Icon::Pause : Icon::Start));
+    m_play->setToolTip(playing ? tr("Pause") : tr("Listen"));
+    if (state == XvPlayer::State::Failed)
+        m_canvas->showMessage(QString::fromStdString(m_player->error()));
+    if (!playing && state != XvPlayer::State::Paused)
+        m_watch.stop();
+    if (!m_slider->isSliderDown() && !m_delay.isActive()) { // it is being moved otherwise
+        const QSignalBlocker blocker(m_slider);
+        m_slider->setValue(state == XvPlayer::State::Failed || !m_player ? 0 : int(m_player->position() * 1000));
+    }
+    updateTime();
+}
+
+void PreviewPanel::stopPlaying()
+{
+    if (!m_player || m_player->state() == XvPlayer::State::Stopped)
+        return;
+    m_player->stop();
+    followPlayer();
 }
 
 void PreviewPanel::refresh()
@@ -179,6 +243,8 @@ void PreviewPanel::refresh()
 
 void PreviewPanel::send()
 {
+    if (m_hasSound && m_player && (m_player->state() == XvPlayer::State::Playing || m_player->state() == XvPlayer::State::Paused))
+        m_player->seek(m_slider->value() / 1000.0);
     if (!m_hasVideo)
         return;
     PreviewRequest r;

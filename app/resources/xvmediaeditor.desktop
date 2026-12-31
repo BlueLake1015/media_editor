@@ -7,5 +7,5 @@ Exec=XvMediaEditor %U
 Icon=xvmediaeditor
 Terminal=false
 Categories=AudioVideo;AudioVideoEditing;Qt;
-MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/mp2t;video/x-flv;video/x-ms-wmv;video/ogg;audio/mpeg;audio/mp4;audio/flac;audio/ogg;audio/x-wav;audio/aac;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/mp2t;video/x-flv;video/x-ms-wmv;video/ogg;audio/mpeg;audio/mp4;audio/flac;audio/ogg;audio/x-wav;audio/aac;audio/midi;
 StartupWMClass=XvMediaEditor
