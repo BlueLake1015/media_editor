@@ -1,4 +1,5 @@
 add_library(XvMedia SHARED
+  include/XvMedia/XvCapture.h
   include/XvMedia/XvCatalog.h
   include/XvMedia/XvExport.h
   include/XvMedia/XvMediaInfo.h
@@ -9,6 +10,8 @@ add_library(XvMedia SHARED
   include/XvMedia/XvTranscoder.h
   src/XvAudioChain.cpp
   src/XvAudioChain.h
+  src/XvCapture.cpp
+  src/XvCapture.h
   src/XvCatalog.cpp
   src/XvCatalogTables.h
   src/XvCharset.cpp
@@ -19,6 +22,8 @@ add_library(XvMedia SHARED
   src/XvFFmpeg.h
   src/XvGeometry.cpp
   src/XvGeometry.h
+  src/XvLoopback.cpp
+  src/XvLoopback.h
   src/XvMidi.cpp
   src/XvMidi.h
   src/XvMuxer.cpp
@@ -47,7 +52,7 @@ target_compile_features(XvMedia PUBLIC cxx_std_20)
 target_include_directories(XvMedia PRIVATE src PUBLIC
   "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>" "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
 target_link_libraries(XvMedia PRIVATE
-  FFmpeg::avformat FFmpeg::avfilter FFmpeg::avcodec FFmpeg::swscale FFmpeg::swresample FFmpeg::avutil Threads::Threads)
+  FFmpeg::avdevice FFmpeg::avformat FFmpeg::avfilter FFmpeg::avcodec FFmpeg::swscale FFmpeg::swresample FFmpeg::avutil Threads::Threads)
 
 if(UNIX)
   # Where the linker finds what FFmpeg's own libraries need when it links a program with XvMedia

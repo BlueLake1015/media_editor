@@ -1,5 +1,6 @@
 // test_media <case> <directory with the clips>        one test, see the end of the file
 // test_media convert <preset> <output> <input>...     for trying things out
+#include "XvMedia/XvCapture.h"
 #include "XvMedia/XvCatalog.h"
 #include "XvMedia/XvMidi.h"
 #include "XvMedia/XvPlayer.h"
@@ -734,6 +735,13 @@ static void testAudio()
         CHECK(d.covers == 1 && near(double(d.sound.size()) / d.rate, 3, 0.1), "%s: %d covers", id, d.covers);
         CHECK(d.metadata["title"] == "Song" || d.metadata["TITLE"] == "Song", "%s: title", id);
     }
+    // One channel with much room, in which the encoder of FFmpeg gets stuck by default
+    for (const int kbps : {96, 176, 192, 200}) {
+        XvOutputSettings mono = XvCatalog::preset("m4a-aac")->settings;
+        mono.audio.bitrate = kbps;
+        d = convert(job({"beeps.wav"}, mono, "beeps.m4a"));
+        CHECK(d.channels == 1 && near(double(d.sound.size()) / d.rate, 4, 0.1) && loudness(d, 0, 3.9) > 0.01, "mono AAC, %d kbit/s", kbps);
+    }
     // The sound of a video
     d = convert(job({"a.mp4"}, XvCatalog::preset("mp3-vbr")->settings, "sound.mp3"));
     CHECK(d.videoTracks == 0 && near(double(d.sound.size()) / d.rate, 4, 0.1), "%d", d.videoTracks);
@@ -1059,6 +1067,138 @@ static void testPlayer()
     CHECK(until(p, [&] { return p.state() != State::Playing; }) && !p.error().empty(), "missing");
 }
 
+// A camera that sees a flash and a microphone that hears a beep in the first tenth of every second of the
+// computer's clock. FFmpeg makes both.
+static std::string flashingCamera()
+{
+    XvDevice d;
+    d.kind = XvDeviceKind::Camera;
+    d.id = "lavfi:color=black:s=320x240:r=30,drawbox=w=iw:h=ih:color=white:t=fill:enable='lt(mod(time(0),1),0.1)',realtime";
+    return XvCaptureUrl(d);
+}
+static std::string beepingMicrophone()
+{
+    XvDevice d;
+    d.kind = XvDeviceKind::Microphone;
+    d.id = "lavfi:aevalsrc=exprs='if(lt(mod(time(0),1),0.1),0.5*sin(2*PI*1000*t),0)':s=48000:nb_samples=480,arealtime";
+    return XvCaptureUrl(d);
+}
+
+static void testCapture()
+{
+    // What this computer has; nothing of it is recorded here
+    for (const XvDeviceKind kind : {XvDeviceKind::Screen, XvDeviceKind::Camera, XvDeviceKind::Microphone, XvDeviceKind::SystemSound}) {
+        std::string problem;
+        const std::vector<XvDevice> devices = XvDevices(kind, &problem);
+        CHECK(!devices.empty() || !problem.empty(), "kind %d", int(kind));
+        for (const XvDevice &d : devices)
+            std::printf("%s: %s\n", d.name.c_str(), XvCaptureUrl(d).c_str());
+        if (devices.empty())
+            std::printf("%s\n", problem.c_str());
+    }
+    CHECK(XvIsCapture(flashingCamera()) && !XvIsCapture(media + "/a.mp4") && !XvIsCapture("http://example.org"), "address");
+
+    XvMediaInfo info;
+    std::string error;
+    CHECK(XvProbe(flashingCamera(), info, error) && info.live && info.duration == 0 && info.tracks.size() == 1 && info.tracks[0].width == 320
+              && info.tracks[0].frameRate == 30, "%s", error.c_str());
+    CHECK(!XvProbe("capture://toaster?device=1", info, error) && error.find("toaster") != std::string::npos, "%s", error.c_str());
+    XvDevice none;
+    none.kind = XvDeviceKind::Camera;
+    none.id = "/dev/video77";
+    CHECK(!XvProbe(XvCaptureUrl(none), info, error) && !error.empty(), "no camera");
+
+    {
+        XvPreview p;
+        CHECK(p.open(flashingCamera()), "%s", p.error().c_str());
+        const XvImage a = p.source(0, 160, 160);
+        CHECK(a.width == 160 && a.height == 120, "%d x %d", a.width, a.height);
+        int white = 0;
+        XvEdit edit;
+        edit.crop = {40, 40, 200, 100};
+        const auto start = std::chrono::steady_clock::now();
+        for (int i = 0; i < 40; ++i) { // is always the current picture
+            const XvImage b = p.result(0, edit, lossless());
+            CHECK(b.width == 200 && b.height == 100, "%d x %d", b.width, b.height);
+            white += b.isValid() && b.rgba[0] > 200;
+        }
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        CHECK(white > 0 && white < 20 && took > 1, "%d white pictures in %g s", white, took);
+    }
+
+    struct Recorded {
+        XvResult result;
+        Decoded d;
+        int pictures = 0;
+        std::vector<std::string> warnings;
+    };
+    const auto record = [](const XvJob &j, double seconds, double pauseAt) {
+        Recorded r;
+        XvTranscoder t(j);
+        std::atomic<bool> begun{false};
+        std::thread hand([&] {
+            const auto wait = [](double s) { std::this_thread::sleep_for(std::chrono::milliseconds(int(s * 1000))); };
+            while (!begun)
+                wait(0.01);
+            if (pauseAt > 0) {
+                wait(pauseAt);
+                t.setPaused(true);
+                wait(1.5);
+                t.setPaused(false);
+            }
+            wait(seconds - pauseAt);
+            t.finish();
+        });
+        r.result = t.run([&](const XvProgress &p) { begun = begun || p.position > 0 || p.fraction == 1; }, [&](const XvImage &i) { r.pictures += i.isValid(); });
+        begun = true;
+        hand.join();
+        lastError = t.error();
+        r.warnings = t.warnings();
+        if (r.result == XvResult::Done)
+            r.d = decode(j.outputPath);
+        return r;
+    };
+    for (const double pause : {0.0, 1.2}) {
+        const char *name = pause > 0 ? "with a pause" : "without a pause";
+        XvJob j = job({flashingCamera(), beepingMicrophone()}, XvCatalog::preset("mp4-h264")->settings, pause > 0 ? "paused.mp4" : "recorded.mp4");
+        j.merge = XvMerge::Combine;
+        const Recorded r = record(j, 4, pause);
+        CHECK(r.result == XvResult::Done && r.warnings.empty(), "%s: %s", name, lastError.c_str());
+        const double picture = double(r.d.times.size()) / 30, sound = double(r.d.sound.size()) / std::max(1, r.d.rate);
+        CHECK(picture > 3.7 && picture < 5.3 && near(picture, sound, 0.2), "%s: %g s of pictures, %g s of sound", name, picture, sound);
+        CHECK(r.pictures > 10, "%s: %d live pictures", name, r.pictures);
+        int flashes = 0;
+        for (size_t i = 3; i + 3 < r.d.brightness.size(); ++i) {
+            if (r.d.brightness[i] < 128 || r.d.brightness[i - 1] > 128)
+                continue;
+            // The beep begins near the flash
+            const double at = double(i) / 30;
+            double begin = -1;
+            for (double t = at - 0.3; t < at + 0.3 && begin < 0; t += 0.005)
+                if (t > 0 && loudness(r.d, t, t + 0.005) > 0.05)
+                    begin = t;
+            CHECK(near(begin, at, 0.09), "%s: flash at %g, beep at %g", name, at, begin);
+            ++flashes;
+        }
+        CHECK(flashes >= 3, "%s: %d flashes", name, flashes);
+    }
+
+    // Uncompressed pictures are not copied, and two passes are not possible
+    XvOutputSettings o = lossless();
+    o.video.encoder = XvCopy;
+    CHECK(record(job({flashingCamera()}, o, "copied.mkv"), 1, 0).warnings.size() == 1, "%s", lastError.c_str());
+    o = XvCatalog::preset("mp4-h264")->settings;
+    o.video.rateControl = XvRateControl::Bitrate;
+    o.video.bitrate = 1000;
+    o.video.twoPass = true;
+    const Recorded single = record(job({flashingCamera()}, o, "single.mp4"), 1, 0);
+    CHECK(single.result == XvResult::Done && single.warnings.size() == 1, "%s", lastError.c_str());
+    CHECK(!run(job({flashingCamera(), "a.mp4"}, o, "joined.mp4")) && lastError.find("joined") != std::string::npos, "%s", lastError.c_str());
+    // Sound alone
+    const Recorded voice = record(job({beepingMicrophone()}, XvCatalog::preset("mp3-128")->settings, "voice.mp3"), 1.5, 0);
+    CHECK(voice.result == XvResult::Done && double(voice.d.sound.size()) / std::max(1, voice.d.rate) > 1.2 && loudness(voice.d, 0, 1.2) > 0.005, "%s", lastError.c_str());
+}
+
 static void testErrors()
 {
     CHECK(!run(job({"nothing.mp4"}, lossless(), "e.mkv")) && !lastError.empty(), "missing");
@@ -1154,7 +1294,7 @@ int main(int argc, char **argv)
         {"probe", testProbe},     {"presets", testPresets}, {"copy", testCopy},   {"tracks", testTracks},   {"crop", testCrop},
         {"resize", testResize},   {"logo", testLogo},       {"deinterlace", testDeinterlace},       {"join", testJoin},   {"sync", testSync},       {"combine", testCombine},
         {"rates", testRates},     {"audio", testAudio},     {"hdr", testHdr},     {"vlc", testVlc},         {"preview", testPreview},
-        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"midi", testMidi}, {"player", testPlayer}, {"encodings", testEncodings}, {"finish", testFinish}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
+        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"capture", testCapture}, {"midi", testMidi}, {"player", testPlayer}, {"encodings", testEncodings}, {"finish", testFinish}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
         {"matrix2", [] { testMatrix(2, 4); }}, {"matrix3", [] { testMatrix(3, 4); }},
         {"bitrate_libx264", [] { testBitrate("libx264"); }}, {"bitrate_libx265", [] { testBitrate("libx265"); }},
         {"bitrate_libvpx-vp9", [] { testBitrate("libvpx-vp9"); }}, {"bitrate_mpeg4", [] { testBitrate("mpeg4"); }},

@@ -1,5 +1,6 @@
 #include "JobRunner.h"
 
+#include "MediaLoader.h"
 #include "Theme.h"
 
 #include <QDir>
@@ -55,7 +56,7 @@ void JobRunner::startNext()
         const int active = int(std::count_if(m_running.begin(), m_running.end(), [](const Running &r) { return r.active; }));
         const bool soundOnly = m_tasks[size_t(m_next)].job.output.video.encoder == XvNone;
         const int most = soundOnly ? std::clamp(QThread::idealThreadCount() / 2, 1, 8) : 1;
-        if (active >= most)
+        if (active >= most && !m_tasks[size_t(m_next)].live) // what is recorded cannot wait
             return;
         const int index = m_next++;
         Running &r = m_running[size_t(index)];
@@ -63,13 +64,19 @@ void JobRunner::startNext()
         r.transcoder->setPaused(m_paused);
         r.active = true;
         emit taskStarted(m_tasks[size_t(index)].sources);
-        r.thread = std::thread([this, index, round = m_round, transcoder = r.transcoder.get()] {
+        r.thread = std::thread([this, index, round = m_round, transcoder = r.transcoder.get(), live = m_tasks[size_t(index)].live] {
+            const auto show = [this, index, round](const XvImage &picture) {
+                QMetaObject::invokeMethod(this, [this, index, round, image = toImage(picture, true)] {
+                    if (round == m_round)
+                        emit taskPicture(m_tasks[size_t(index)].sources, image);
+                }, Qt::QueuedConnection);
+            };
             const XvResult result = transcoder->run([this, index, round](const XvProgress &p) {
                 QMetaObject::invokeMethod(this, [this, index, round, p] {
                     if (round == m_round)
                         onProgress(index, p);
                 }, Qt::QueuedConnection);
-            });
+            }, live ? std::function<void(const XvImage &)>(show) : nullptr);
             QMetaObject::invokeMethod(this, [this, index, round, result] {
                 if (round == m_round)
                     onEnd(index, result);
@@ -102,9 +109,10 @@ void JobRunner::onProgress(int index, const XvProgress &p)
         facts << tr("pass %1 of %2").arg(p.pass).arg(p.passes);
     if (p.fraction < 0 && p.position > 0) // a live stream or something else without a known end
         facts << formatTime(p.position);
-    if (p.framesPerSecond > 0)
+    const bool live = m_tasks[size_t(index)].live; // is always as fast as it happens
+    if (p.framesPerSecond > 0 && !live)
         facts << tr("%1 fps").arg(p.framesPerSecond, 0, 'f', p.framesPerSecond < 10 ? 1 : 0);
-    if (p.speed > 0)
+    if (p.speed > 0 && !live)
         facts << tr("%1× speed").arg(p.speed, 0, 'f', p.speed < 10 ? 1 : 0);
     if (p.bytes > 0)
         facts << formatSize(p.bytes);

@@ -22,9 +22,12 @@ QString describe(const XvMediaInfo &info)
         parts << QStringLiteral("%1 × %2").arg(v->width).arg(v->height);
         if (v->frameRate > 0)
             parts << QObject::tr("%1 fps").arg(QLocale().toString(v->frameRate, 'g', 5));
-        parts << QString::fromStdString(v->codec);
+        if (!info.live)
+            parts << QString::fromStdString(v->codec);
     }
-    if (const XvTrack *a = info.best(XvTrackType::Audio))
+    if (const XvTrack *a = info.best(XvTrackType::Audio); a && info.live)
+        parts << QObject::tr("%1 kHz").arg(QLocale().toString(a->sampleRate / 1000.0, 'g', 4));
+    else if (a)
         parts << QString::fromStdString(a->codec);
     return parts.join(QStringLiteral(", "));
 }

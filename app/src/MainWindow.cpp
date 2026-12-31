@@ -5,15 +5,18 @@
 #include "Icons.h"
 #include "PresetPanel.h"
 #include "PreviewPanel.h"
+#include "RecordDialog.h"
 #include "Theme.h"
 #include "TracksPanel.h"
 
+#include <XvMedia/XvCapture.h>
 #include <XvMedia/XvCatalog.h>
 #include <XvMedia/XvMidi.h>
 
 #include <QAction>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QComboBox>
 #include <QDesktopServices>
 #include <QDir>
@@ -200,6 +203,12 @@ MainWindow::MainWindow(QWidget *parent)
                 s.progress = 0;
             });
     });
+    connect(m_runner, &JobRunner::taskPicture, this, [this](const QList<int> &ids, const QImage &image) { m_preview->showRecorded(ids.first(), image); });
+    connect(m_preview, &PreviewPanel::pictureShown, this, [this](int id, const QImage &image) {
+        const Source *s = m_model->find(id);
+        if (s && s->thumbnail.isNull())
+            m_model->change(id, [&](Source &x) { x.thumbnail = image.scaled(176, 100, Qt::KeepAspectRatio, Qt::SmoothTransformation); });
+    });
     connect(m_runner, &JobRunner::taskProgress, this, [this](const QList<int> &ids, double fraction) {
         for (const int id : ids)
             m_model->change(id, [&](Source &s) { s.progress = fraction; });
@@ -241,6 +250,9 @@ void MainWindow::buildToolBar()
     m_addFolder = bar->addAction(icon(Icon::Folder), tr("Add folder or disc"));
     m_open = bar->addAction(icon(Icon::Disc), tr("Open address"));
     m_open->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_L));
+    m_record = bar->addAction(icon(Icon::Record), tr("Record"));
+    m_record->setToolTip(tr("Record the screen, a camera or a microphone"));
+    m_record->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_R));
     bar->addSeparator();
     m_remove = bar->addAction(icon(Icon::Remove), tr("Remove"));
     m_up = bar->addAction(icon(Icon::Up), tr("Up"));
@@ -259,6 +271,13 @@ void MainWindow::buildToolBar()
             return;
         settingsFile()->setValue(QStringLiteral("lastFolder"), QFileInfo(files.first()).absolutePath());
         addFiles(files);
+    });
+    connect(m_record, &QAction::triggered, this, [this] {
+        RecordDialog dialog(this);
+        if (dialog.exec() != QDialog::Accepted)
+            return;
+        const RecordDialog::Choice c = dialog.choice();
+        addRecording(c.picture, c.sounds, c.title, c.minimize);
     });
     connect(m_addFolder, &QAction::triggered, this, [this] {
         const QString dir = QFileDialog::getExistingDirectory(this, tr("Add folder or disc"), settingsFile()->value(QStringLiteral("lastFolder")).toString());
@@ -371,6 +390,22 @@ void MainWindow::addFiles(const QStringList &paths)
         m_status->setText(tr("There are no media files in this folder."));
 }
 
+// A device is a file like any other, only that it has no end
+void MainWindow::addRecording(const QString &picture, const QStringList &sounds, const QString &title, bool minimize)
+{
+    if (m_runner->isRunning() || (picture.isEmpty() && sounds.isEmpty()))
+        return;
+    const QString first = picture.isEmpty() ? sounds.first() : picture;
+    const int row = m_model->rowCount();
+    const int id = m_model->add(first, title);
+    m_model->change(id, [&](Source &s) {
+        s.sounds = picture.isEmpty() ? sounds.mid(1) : sounds;
+        s.minimize = minimize;
+    });
+    m_loader->load(id, first);
+    m_list->setCurrentIndex(m_model->index(row));
+}
+
 void MainWindow::openAddress()
 {
     bool ok = false;
@@ -409,6 +444,7 @@ void MainWindow::updateActions()
     m_add->setEnabled(!running);
     m_addFolder->setEnabled(!running);
     m_open->setEnabled(!running);
+    m_record->setEnabled(!running);
     m_remove->setEnabled(!running && !rows.isEmpty());
     m_up->setEnabled(!running && rows.size() == 1 && rows.first() > 0);
     m_down->setEnabled(!running && rows.size() == 1 && rows.first() < m_model->rowCount() - 1);
@@ -438,12 +474,14 @@ void MainWindow::setOutputFolder(const QString &folder)
 // A name that neither exists nor is used by another task
 QString MainWindow::outputFor(const Source &source, const QString &suffix, QStringList &taken, bool createFolders, QString &createdFolder) const
 {
-    const bool address = isAddress(source.url);
+    const bool address = isAddress(source.url), device = XvIsCapture(source.url.toStdString());
     QString folder = QDir::fromNativeSeparators(m_folder->text().trimmed());
     if (folder.isEmpty())
         folder = address ? QStandardPaths::writableLocation(QStandardPaths::MoviesLocation) : QFileInfo(source.url).absolutePath();
     QString base = address ? source.title : QFileInfo(source.url).completeBaseName();
-    if (address) {
+    if (device) {
+        base = tr("Recording %1").arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")));
+    } else if (address) {
         base = base.section(QStringLiteral(" · "), -1); // the name inside of an archive
         if (base.contains(QLatin1Char('/')))
             base = QUrl(base).fileName();
@@ -504,6 +542,17 @@ std::vector<Task> MainWindow::makeTasks(QString &error, bool createFolders)
         Task &t = tasks.back();
         t.sources << s.id;
         t.job.inputs.push_back(inputOf(s));
+        for (const QString &sound : s.sounds) {
+            XvInput input;
+            input.url = sound.toStdString();
+            t.job.inputs.push_back(input);
+            t.job.merge = XvMerge::Combine;
+        }
+        t.live = t.live || s.info.live;
+        if (t.live && mode == Join) {
+            error = tr("Recordings cannot be joined with something else. Choose “Convert each file” and join the files afterwards.");
+            return {};
+        }
         t.duration += s.info.duration;
     }
     return tasks;
@@ -531,12 +580,26 @@ void MainWindow::start()
     m_progress->setValue(0);
     m_status->setText(tr("Starting…"));
     save();
+    if (std::any_of(tasks.begin(), tasks.end(), [](const Task &t) { return t.live; })) {
+        m_preview->setRecording(true);
+        const auto &sources = m_model->sources();
+        if (std::any_of(sources.begin(), sources.end(), [](const Source &s) { return s.minimize && s.state == Source::State::Waiting; })) {
+            m_minimized = true;
+            showMinimized();
+        }
+    }
     m_runner->start(std::move(tasks));
     updateActions();
 }
 
 void MainWindow::showResultMessage(int done, int failed)
 {
+    m_preview->setRecording(false);
+    if (m_minimized) {
+        m_minimized = false;
+        showNormal();
+        activateWindow();
+    }
     m_progress->setRange(0, 1000);
     m_progress->setValue(done > 0 && failed == 0 ? 1000 : 0);
     QStringList parts;

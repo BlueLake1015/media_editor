@@ -43,6 +43,7 @@
     <ClInclude Include="..\app\src\PresetPanel.h" />
     <ClInclude Include="..\app\src\PreviewCanvas.h" />
     <ClInclude Include="..\app\src\PreviewPanel.h" />
+    <ClInclude Include="..\app\src\RecordDialog.h" />
     <ClInclude Include="..\app\src\SettingsStore.h" />
     <ClInclude Include="..\app\src\SourceList.h" />
     <ClInclude Include="..\app\src\Theme.h" />
@@ -58,6 +59,7 @@
     <ClCompile Include="..\app\src\PresetPanel.cpp" />
     <ClCompile Include="..\app\src\PreviewCanvas.cpp" />
     <ClCompile Include="..\app\src\PreviewPanel.cpp" />
+    <ClCompile Include="..\app\src\RecordDialog.cpp" />
     <ClCompile Include="..\app\src\SettingsStore.cpp" />
     <ClCompile Include="..\app\src\SourceList.cpp" />
     <ClCompile Include="..\app\src\Theme.cpp" />

@@ -5,6 +5,7 @@
 #include "MainWindow.h"
 #include "PresetPanel.h"
 #include "PreviewPanel.h"
+#include "RecordDialog.h"
 #include "SettingsStore.h"
 #include "Theme.h"
 #include "TracksPanel.h"
@@ -15,6 +16,7 @@
 
 #include <QComboBox>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMimeData>
 #include <QPushButton>
 #include <QSignalSpy>
@@ -422,6 +424,81 @@ private slots:
         convert();
         QCOMPARE(source(0).state, Source::State::Done);
         QVERIFY(std::abs(result(0).duration - 5) < 0.2);
+    }
+
+    void capturing()
+    {
+        // FFmpeg plays the devices
+        XvDevice camera, voice;
+        camera.kind = XvDeviceKind::Camera;
+        camera.name = "Test picture";
+        camera.id = "lavfi:testsrc2=s=640x360:r=30,realtime";
+        voice.kind = XvDeviceKind::Microphone;
+        voice.name = "Test tone";
+        voice.id = "lavfi:sine=f=440:r=48000:samples_per_frame=480,arealtime";
+        RecordDialog dialog;
+        dialog.addDevice(camera);
+        dialog.addDevice(voice);
+        dialog.pictures()->setCurrentIndex(dialog.pictures()->count() - 1);
+        QVERIFY(dialog.pictures()->currentText().contains(QStringLiteral("Test picture")));
+        dialog.sounds()->item(dialog.sounds()->count() - 1)->setCheckState(Qt::Checked);
+        const RecordDialog::Choice c = dialog.choice();
+        QVERIFY(XvIsCapture(c.picture.toStdString()) && c.sounds.size() == 1 && !c.minimize && !c.title.isEmpty());
+        if (!qEnvironmentVariableIsEmpty("XV_SCREENSHOTS")) {
+            dialog.show();
+            QTest::qWait(200);
+            dialog.grab().save(qEnvironmentVariable("XV_SCREENSHOTS") + QStringLiteral("/dialog.png"));
+            dialog.hide();
+        }
+
+        m_window->addRecording(c.picture, c.sounds, c.title, false);
+        QTRY_COMPARE_WITH_TIMEOUT(source(0).state, Source::State::Ready, 20000);
+        QVERIFY(source(0).info.live);
+        // It moves, and the list gets a small picture
+        PreviewPanel *preview = m_window->preview();
+        QTRY_COMPARE_WITH_TIMEOUT(preview->picture().size(), QSize(640, 360), 15000);
+        const QImage first = preview->picture();
+        QTRY_VERIFY(preview->picture() != first);
+        QVERIFY(!source(0).thumbnail.isNull());
+        m_window->editPanel()->setCrop({100, 60, 320, 240});
+        emit m_window->editPanel()->editChanged(m_window->editPanel()->edit());
+        QTRY_COMPARE(preview->picture().size(), QSize(320, 240));
+
+        QSignalSpy finished(m_window->runner(), &JobRunner::finished), pictures(m_window->runner(), &JobRunner::taskPicture);
+        m_window->start();
+        QTRY_VERIFY_WITH_TIMEOUT(m_window->finishButton()->isEnabled(), 20000);
+        QTRY_VERIFY(pictures.size() > 10);
+        shot(QStringLiteral("capturing"));
+        QCOMPARE(preview->picture().size(), QSize(320, 240));
+        m_window->finishButton()->click();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() == 1, 20000);
+        QCOMPARE(source(0).state, Source::State::Done);
+        QVERIFY(QFileInfo(source(0).output).fileName().startsWith(QStringLiteral("Recording ")));
+        const XvMediaInfo info = result(0);
+        QVERIFY2(info.duration > 0.8 && info.tracks.size() == 2 && info.tracks[0].width == 320, qPrintable(QString::number(info.duration)));
+        // The preview goes on afterwards
+        const QImage before = preview->picture();
+        QTRY_VERIFY_WITH_TIMEOUT(preview->picture() != before, 15000);
+
+        // With another one beside it: both are recorded at the same time
+        m_window->addRecording(c.sounds.first(), {}, QStringLiteral("Voice"), false);
+        QTRY_COMPARE_WITH_TIMEOUT(source(1).state, Source::State::Ready, 20000);
+        m_window->start();
+        QTRY_VERIFY_WITH_TIMEOUT(source(0).state == Source::State::Running && source(1).state == Source::State::Running, 5000);
+        QTest::qWait(1500);
+        m_window->finishButton()->click();
+        QTRY_VERIFY_WITH_TIMEOUT(finished.size() == 2, 20000);
+        QVERIFY(source(0).state == Source::State::Done && source(1).state == Source::State::Done);
+        m_window->setMode(MainWindow::Join);
+        QString error;
+        QVERIFY(m_window->makeTasks(error, false).empty() && !error.isEmpty());
+        // Closing with a running camera must not hang
+        choose(0);
+        QTest::qWait(300);
+        QElapsedTimer timer;
+        timer.start();
+        m_window.reset();
+        QVERIFY2(timer.elapsed() < 4000, qPrintable(QString::number(timer.elapsed())));
     }
 
     void stopping()

@@ -368,6 +368,28 @@ bool VideoChain::take(AVFrame *frame)
     return true;
 }
 
+XvImage toImage(const AVFrame *frame, double pixelAspect, int maxWidth)
+{
+    XvImage image;
+    image.pixelAspect = pixelAspect;
+    image.width = std::min(frame->width, maxWidth);
+    image.height = std::max(1, int(int64_t(frame->height) * image.width / frame->width));
+    SwsContext *sws = sws_getContext(frame->width, frame->height, AVPixelFormat(frame->format), image.width, image.height, AV_PIX_FMT_RGB0,
+                                     SWS_FAST_BILINEAR, nullptr, nullptr, nullptr);
+    if (!sws)
+        return {};
+    const int *matrix = sws_getCoefficients(frame->colorspace == AVCOL_SPC_BT709 ? SWS_CS_ITU709 : SWS_CS_ITU601);
+    sws_setColorspaceDetails(sws, matrix, frame->color_range == AVCOL_RANGE_JPEG, sws_getCoefficients(SWS_CS_DEFAULT), 1, 0, 1 << 16, 1 << 16);
+    image.rgba.resize(size_t(image.width) * size_t(image.height) * 4);
+    uint8_t *const to[4] = {image.rgba.data()};
+    const int rows[4] = {image.width * 4};
+    sws_scale(sws, frame->data, frame->linesize, 0, frame->height, to, rows);
+    sws_freeContext(sws);
+    for (size_t i = 3; i < image.rgba.size(); i += 4)
+        image.rgba[i] = 255;
+    return image;
+}
+
 FramePtr loadPicture(const std::string &path)
 {
     const std::atomic<bool> abort{false};

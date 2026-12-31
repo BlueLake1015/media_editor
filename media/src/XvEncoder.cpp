@@ -445,6 +445,10 @@ CodecContextPtr openAudioEncoder(const XvAudioSettings &s, const AudioFormat &fo
             if (s.encoder == id)
                 c->bit_rate = rate;
     }
+    // The default method of FFmpeg 9.1 never comes back from one channel with about 192 kbit/s that begins
+    // after silence, and the older one sometimes neither
+    if (s.encoder == "aac" && format.channels == 1)
+        options.set("aac_coder", "fast");
     parseOptions(options, s.options);
     open(c, codec, options);
     return context;

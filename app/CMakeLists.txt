@@ -13,6 +13,7 @@ add_library(XvMediaEditorUi STATIC
   src/PresetPanel.cpp src/PresetPanel.h
   src/PreviewCanvas.cpp src/PreviewCanvas.h
   src/PreviewPanel.cpp src/PreviewPanel.h
+  src/RecordDialog.cpp src/RecordDialog.h
   src/SettingsStore.cpp src/SettingsStore.h
   src/SourceList.cpp src/SourceList.h
   src/Theme.cpp src/Theme.h

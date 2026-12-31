@@ -52,6 +52,11 @@ void drawIcon(QPainter &p, Icon which, const QRectF &where, const QColor &colour
         filled();
         p.drawRoundedRect(QRectF(6, 6, 12, 12), 1.5, 1.5);
         break;
+    case Icon::Record:
+        p.drawEllipse(QPointF(12, 12), 8.5, 8.5);
+        p.setBrush(colour);
+        p.drawEllipse(QPointF(12, 12), 4, 4);
+        break;
     case Icon::Film:
         p.drawRoundedRect(QRectF(3.5, 5.5, 17, 13), 1.5, 1.5);
         line(7.5, 5.5, 7.5, 18.5);

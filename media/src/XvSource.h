@@ -1,5 +1,6 @@
 #pragma once
 
+#include "XvCapture.h"
 #include "XvFFmpeg.h"
 #include "XvMedia/XvMediaInfo.h"
 
@@ -8,6 +9,7 @@
 
 namespace xv {
 
+class Loopback;
 class MidiReader;
 class VlcBridge;
 
@@ -18,6 +20,7 @@ public:
         double startTime = 0;
         const std::atomic<bool> *stop = nullptr; // when it becomes true, the source ends there
         std::string textEncoding;                // of subtitles
+        const LiveClock *clock = nullptr;        // of a recording; without it a device begins at 0
     };
     // `abort` ends every wait of network and libVLC when it becomes true.
     Source(const std::string &url, XvBackend backend, const std::atomic<bool> &abort, const Options &options);
@@ -36,6 +39,9 @@ public:
     bool hadOldText() const { return m_oldText; }
     // Why the reading ended before the end of the file; empty if it did not
     const std::string &broken() const { return m_broken; }
+    // Of a device: seconds since the last packet was captured, and the number of pictures until now
+    double age() const { return double(m_age) / AV_TIME_BASE; }
+    int64_t pictures() const { return m_pictures; }
     // To the key frame before this time. A libVLC source is opened again.
     void seek(double seconds);
 
@@ -58,6 +64,8 @@ private:
     void openFFmpeg();
     void openVlc(double startTime);
     void openMidi(double startTime);
+    void openCapture();
+    bool readLive(AVPacket *packet);
     void readInfo();
     void orderTracks();
     void skipStray();
@@ -71,6 +79,7 @@ private:
     const std::string m_textEncoding;
     std::unique_ptr<VlcBridge> m_bridge;
     std::unique_ptr<MidiReader> m_midi;
+    std::unique_ptr<Loopback> m_loopback;
     std::unique_ptr<AVIOContext, void (*)(AVIOContext *)> m_io;
     InputPtr m_format;
     XvMediaInfo m_info;
@@ -79,6 +88,18 @@ private:
     int64_t m_lastTime = AV_NOPTS_VALUE; // to notice jumps
     std::deque<PacketPtr> m_ahead;       // read already
     bool m_oldText = false;
+
+    // Of a device, for each track
+    struct Live {
+        DeviceClock clock;
+        int64_t last = -1;
+        int64_t samples = 0;  // of sound: the only time that can be relied on
+        bool waiting = true;  // for the end of what has collected before the recording
+    };
+    const LiveClock *m_clock;
+    std::vector<Live> m_live;
+    int64_t m_firstWall = 0;
+    std::atomic<int64_t> m_age{0}, m_pictures{0};
     std::string m_broken;
 };
 

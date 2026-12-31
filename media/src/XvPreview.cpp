@@ -24,11 +24,34 @@ public:
             decoder = source->openDecoder(track);
     }
 
+    // Of a device. Those that have waited since the last time are skipped.
+    const AVFrame *newestFrame()
+    {
+        const PacketPtr packet = makePacket();
+        FramePtr next = makeFrame();
+        while (source->read(packet.get())) {
+            const bool fresh = source->age() < 0.1;
+            if (packet->stream_index == track)
+                avcodec_send_packet(decoder.get(), packet.get());
+            av_packet_unref(packet.get());
+            bool found = false;
+            while (avcodec_receive_frame(decoder.get(), next.get()) >= 0) {
+                frame = std::exchange(next, makeFrame());
+                found = true;
+            }
+            if (found && fresh)
+                return frame.get();
+        }
+        throw Error(source->broken().empty() ? "The device delivers no picture" : "The device delivers no picture: " + source->broken());
+    }
+
     // The picture that is seen at this time
     const AVFrame *frameAt(double seconds)
     {
         if (track < 0)
             throw Error("This file has no video");
+        if (source->info().live)
+            return newestFrame();
         if (frame && std::abs(seconds - time) < 1e-6)
             return frame.get();
         const AVRational timeBase = source->stream(track)->time_base;
@@ -104,7 +127,7 @@ public:
         return a.num > 0 && a.den > 0 ? a : AVRational{1, 1};
     }
 
-    const std::atomic<bool> abort{false};
+    std::atomic<bool> abort{false};
     std::unique_ptr<Source> source;
     CodecContextPtr decoder;
     int track = -1;
@@ -147,6 +170,8 @@ void XvPreview::close()
     d->source.reset();
     d->track = -1;
 }
+
+void XvPreview::abort() { d->abort = true; }
 
 const XvMediaInfo &XvPreview::info() const
 {

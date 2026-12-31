@@ -10,6 +10,7 @@
 #include <QTimer>
 
 #include <atomic>
+#include <mutex>
 
 class QButtonGroup;
 class QLabel;
@@ -32,15 +33,18 @@ class PreviewWorker : public QObject {
     Q_OBJECT
 public:
     std::atomic<int> latest{0};
+    void abort(); // from another thread: gives up waiting for a device
 
 public slots:
     void render(const PreviewRequest &request);
+    void close(); // so that somebody else can open the device
 
 signals:
     void ready(int serial, const QImage &image, const QString &error);
 
 private:
     QString m_url;
+    std::mutex m_mutex; // m_preview is set and reset
     std::unique_ptr<XvPreview> m_preview;
 };
 
@@ -58,6 +62,9 @@ public:
     void setCropAspect(double aspect) { m_canvas->setCropAspect(aspect); }
     PreviewCanvas *canvas() const { return m_canvas; }
     void stopPlaying();
+    // While devices are recorded the preview must not use them; it shows what is recorded instead
+    void setRecording(bool recording);
+    void showRecorded(int id, const QImage &image);
     // For tests
     QImage picture() const { return m_picture; }
     QToolButton *playButton() const { return m_play; }
@@ -68,6 +75,8 @@ signals:
     void cropChanged(const XvCrop &crop);
     void logoChanged(const XvLogo &logo);
     void requested(const PreviewRequest &request); // to the worker
+    void closeWanted();                            // to the worker
+    void pictureShown(int id, const QImage &image); // of a device, for the list
 
 private:
     void refresh();
@@ -93,6 +102,7 @@ private:
     double m_duration = 0;
     XvTrack m_track;
     bool m_hasVideo = false, m_hasSound = false; // sound: and no video
+    bool m_live = false, m_recording = false;
     XvEdit m_edit;
     XvOutputSettings m_output;
     QImage m_picture;

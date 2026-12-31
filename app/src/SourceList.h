@@ -20,6 +20,8 @@ struct Source {
     XvEdit edit;
     std::vector<int> tracks; // empty: chosen automatically
     QString textEncoding;    // of subtitles, see XvInput
+    QStringList sounds;      // microphones and the like that are recorded together with it
+    bool minimize = false;   // the window while this is recorded
     double progress = 0;
     QString message; // error, warning or result
     QString output;  // the finished file

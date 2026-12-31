@@ -13,7 +13,8 @@ struct XvImage {
 };
 
 // Single pictures of a file, as they are or as they will be in the result. The time is exact with
-// FFmpeg; with libVLC the picture is that of a key frame nearby. For one thread at a time.
+// FFmpeg; with libVLC the picture is that of a key frame nearby. A device always gives its current
+// picture. For one thread at a time.
 class XV_API XvPreview {
 public:
     XvPreview();
@@ -23,6 +24,7 @@ public:
 
     bool open(const std::string &url, XvBackend backend = XvBackend::Auto);
     void close();
+    void abort(); // from another thread: ends the waiting for a device or a server for good
     const XvMediaInfo &info() const;
 
     // The source picture at a time in seconds, not larger than maxWidth x maxHeight (0: any)

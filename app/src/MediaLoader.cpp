@@ -1,5 +1,6 @@
 #include "MediaLoader.h"
 
+#include <XvMedia/XvCapture.h>
 #include <XvMedia/XvPreview.h>
 
 #include <QCollator>
@@ -96,6 +97,13 @@ void MediaLoader::load(int id, const QString &url)
     m_pool.start([this, id, name = url.toStdString()] {
         XvMediaInfo info;
         std::string error;
+        if (XvIsCapture(name)) { // the preview shows it, as most devices can only be opened once
+            if (XvProbe(name, info, error, XvBackend::FFmpeg, &m_abort))
+                emit loaded(id, info, {});
+            else if (!m_abort)
+                emit failed(id, QString::fromStdString(error));
+            return;
+        }
         // Lists are only looked for in what is not a film itself
         if (!XvProbe(name, info, error, XvBackend::FFmpeg, &m_abort)) {
             if (m_abort)

@@ -57,6 +57,7 @@ struct XvMediaInfo {
     std::string container;                 // "matroska,webm"
     std::string containerName;             // "Matroska / WebM"
     bool midi = false;                     // notes, see XvMidi.h
+    bool live = false;                     // a screen, camera or microphone, see XvCapture.h
     double duration = 0;                   // seconds, 0 if unknown
     int64_t size = 0;                      // bytes, 0 if unknown
     int64_t bitRate = 0;

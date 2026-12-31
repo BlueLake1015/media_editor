@@ -3,6 +3,7 @@
 #include "XvEncoder.h"
 #include "XvFFmpeg.h"
 #include "XvGeometry.h"
+#include "XvMedia/XvPreview.h"
 #include "XvMedia/XvSettings.h"
 #include "XvSource.h"
 
@@ -55,6 +56,9 @@ private:
 };
 
 // Any picture file as one frame
+// For showing it, at most this wide
+XvImage toImage(const AVFrame *frame, double pixelAspect, int maxWidth);
+
 FramePtr loadPicture(const std::string &path);
 
 } // namespace xv

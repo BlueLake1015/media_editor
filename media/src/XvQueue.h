@@ -36,6 +36,12 @@ public:
         return item;
     }
 
+    void limit(size_t capacity) // large items need fewer places
+    {
+        std::lock_guard lock(m_mutex);
+        m_capacity = capacity;
+    }
+
     void abort()
     {
         std::lock_guard lock(m_mutex);
@@ -46,7 +52,7 @@ public:
     }
 
 private:
-    const size_t m_capacity;
+    size_t m_capacity;
     std::mutex m_mutex;
     std::condition_variable m_space, m_filled;
     std::deque<T> m_items;

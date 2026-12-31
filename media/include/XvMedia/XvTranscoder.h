@@ -1,5 +1,6 @@
 #pragma once
 
+#include "XvPreview.h"
 #include "XvSettings.h"
 
 #include <functional>
@@ -46,8 +47,9 @@ public:
     XvTranscoder &operator=(const XvTranscoder &) = delete;
 
     // Blocks until the job is finished and calls back about five times a second. An unfinished
-    // output file is deleted. May be called once.
-    XvResult run(const std::function<void(const XvProgress &)> &progress = {});
+    // output file is deleted. May be called once. `picture` gets what is being encoded, scaled down and
+    // up to ten times a second, from another thread.
+    XvResult run(const std::function<void(const XvProgress &)> &progress = {}, const std::function<void(const XvImage &)> &picture = {});
 
     // From any thread
     void cancel();

@@ -3,6 +3,7 @@
 #include <XvMedia/XvTranscoder.h>
 
 #include <QElapsedTimer>
+#include <QImage>
 #include <QObject>
 
 #include <memory>
@@ -12,6 +13,7 @@ struct Task {
     QList<int> sources; // ids; several if they are merged
     XvJob job;
     double duration = 0; // for the overall progress
+    bool live = false;   // a recording: does not wait for others, and its picture is shown
     QString createdFolder; // removed again if nothing comes of it
 };
 
@@ -34,6 +36,7 @@ public:
 
 signals:
     void taskStarted(const QList<int> &sources);
+    void taskPicture(const QList<int> &sources, const QImage &image);
     void taskProgress(const QList<int> &sources, double fraction);
     void taskFinished(const QList<int> &sources, XvResult result, const QString &message, const QString &file);
     void progress(double fraction, const QString &text); // of everything

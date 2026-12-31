@@ -29,6 +29,7 @@ public:
     ~MainWindow() override;
 
     void addFiles(const QStringList &paths);
+    void addRecording(const QString &picture, const QStringList &sounds, const QString &title, bool minimize);
 
     // Also used by the tests
     SourceModel *model() const { return m_model; }
@@ -75,7 +76,7 @@ private:
     QTabWidget *m_tabs;
     JobRunner *m_runner;
 
-    QAction *m_add, *m_addFolder, *m_open, *m_remove, *m_up, *m_down;
+    QAction *m_add, *m_addFolder, *m_open, *m_record, *m_remove, *m_up, *m_down;
     QComboBox *m_mode;
     QLineEdit *m_folder;
     QLabel *m_format, *m_status;
@@ -83,4 +84,5 @@ private:
     QPushButton *m_start, *m_pause, *m_finish, *m_cancel;
     XvOutputSettings m_output;
     int m_current = 0;
+    bool m_minimized = false; // for a recording of the screen
 };

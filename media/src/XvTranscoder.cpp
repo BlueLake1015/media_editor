@@ -47,6 +47,8 @@ struct Shared {
     std::atomic<bool> keepable{false}; // there is something that can be kept
     std::atomic<int64_t> frames{0};
     std::atomic<double> position{0};
+    LiveClock clock; // of a recording
+    std::function<void(const XvImage &)> picture;
 
     void fail(const std::string &message)
     {
@@ -66,6 +68,7 @@ struct Shared {
     {
         std::lock_guard lock(pauseMutex);
         paused = on;
+        clock.setPaused(on);
         pauseCv.notify_all();
     }
     void waitWhilePaused()
@@ -255,6 +258,9 @@ public:
         m.offset = offset;
         if (track >= 0) // here, because the reader changes what it reads from later
             m.decoder = clip.source->openDecoder(track);
+        // Uncompressed pictures of a screen would fill the memory
+        if (track >= 0 && clip.source->info().live && clip.source->info().tracks[size_t(track)].type == XvTrackType::Video)
+            m_queue.limit(6);
         m_queue.push(std::move(m));
     }
     void packet(PacketPtr packet) override
@@ -612,8 +618,13 @@ private:
                     m_muxer->write(m_stream, std::move(packet), encoder->context()->time_base);
             }
         };
+        std::chrono::steady_clock::time_point shown{};
         while (FramePtr frame = m_frames.pop()) {
             m_shared.waitWhilePaused();
+            if (m_shared.picture && std::chrono::steady_clock::now() - shown > 100ms) {
+                shown = std::chrono::steady_clock::now();
+                m_shared.picture(toImage(frame.get(), av_q2d(m_target.format.pixelAspect), 960));
+            }
             if (!encoder) {
                 encoder = std::make_unique<VideoEncoder>(m_settings, m_target.format, m_muxer && m_muxer->wantsGlobalHeader(), frame.get(), m_pass,
                                                          m_passLog);
@@ -710,6 +721,7 @@ private:
     void check();
     void openClips();
     void chooseTracks(Clip &clip);
+    void adaptToDevices();
     void resolveCopies();
     void requireSame(const std::vector<int> &sources, const char *what);
     void addTracks(Lane &lane, Muxer *muxer, int pass, bool withVideo, size_t &audioCount, bool main);
@@ -759,6 +771,7 @@ void XvTranscoder::Impl::openClips()
             Source::Options options;
             options.stop = &shared.stop;
             options.textEncoding = input.textEncoding;
+            options.clock = &shared.clock;
             clip->source = std::make_unique<Source>(input.url, input.backend, shared.abort, options);
         } catch (const std::exception &e) {
             throw Error(input.url + ": " + e.what());
@@ -769,6 +782,8 @@ void XvTranscoder::Impl::openClips()
     duration = 0;
     for (const auto &clip : clips) {
         const double length = clip->source->info().duration;
+        if (clip->source->info().live && job.merge == XvMerge::Join && clips.size() > 1)
+            throw Error("A recording cannot be joined with something else. Record it first.");
         if (job.merge == XvMerge::Join || clips.size() == 1) {
             if (length <= 0) {
                 duration = 0;
@@ -975,7 +990,8 @@ void XvTranscoder::Impl::read(Lane &lane, Muxer *muxer, int cover, const Clip *c
         PacketPtr packet = makePacket();
         while (clip.source->read(packet.get())) {
             shared.keepable = muxer != nullptr;
-            shared.waitWhilePaused();
+            if (!clip.source->info().live) // devices go on, but nothing of it is used
+                shared.waitWhilePaused();
             const int index = packet->stream_index;
             if (Track *target = targets[size_t(index)]) {
                 target->packet(std::move(packet));
@@ -996,7 +1012,15 @@ void XvTranscoder::Impl::read(Lane &lane, Muxer *muxer, int cover, const Clip *c
             shared.warn("The subtitles are not in UTF-8 and were taken for Western European (Windows-1252). If letters are wrong, choose "
                         "their encoding.");
         if (muxer && !clip.source->broken().empty())
-            shared.warn(clip.input->url + " could not be read to the end (" + clip.source->broken() + ").");
+            shared.warn(clip.source->info().live ? "The recording ended by itself: " + clip.source->broken() + "."
+                                                 : clip.input->url + " could not be read to the end (" + clip.source->broken() + ").");
+        if (clip.source->info().live && clip.video >= 0) {
+            // Cameras deliver fewer pictures when it is dark; a screen always could deliver all
+            const double wanted = shared.position * clip.source->info().tracks[size_t(clip.video)].frameRate;
+            if (parseCapture(clip.input->url).kind == XvDeviceKind::Screen && shared.position > 3 && double(clip.source->pictures()) < 0.8 * wanted)
+                shared.warn("The computer was too slow for all pictures of the screen. A faster setting of the encoder, a lower frame rate or a "
+                            "smaller part of the screen helps.");
+        }
         double longest = 0;
         if (lane.clips.size() > 1)
             for (Lane::Route &route : lane.routes)
@@ -1074,6 +1098,7 @@ void XvTranscoder::Impl::runPass(int pass, int passes, const std::function<void(
     }
 
     const auto start = Clock::now();
+    shared.clock.start();
     std::vector<std::thread> readers;
     std::atomic<int> running{int(lanes.size())};
     std::mutex doneMutex;
@@ -1149,6 +1174,24 @@ void XvTranscoder::Impl::runPass(int pass, int passes, const std::function<void(
     clips.clear();
 }
 
+// What is recorded has to be encoded as fast as it comes
+void XvTranscoder::Impl::adaptToDevices()
+{
+    if (std::none_of(clips.begin(), clips.end(), [](const auto &c) { return c->source->info().live; }))
+        return;
+    XvVideoSettings &v = settings.video;
+    for (const auto &clip : clips)
+        if (v.encoder == XvCopy && clip->video >= 0 && clip->source->info().live
+            && !container->videoEncoders.empty()
+            && (clip->source->stream(clip->video)->codecpar->codec_id == AV_CODEC_ID_RAWVIDEO
+                || clip->source->stream(clip->video)->codecpar->codec_id == AV_CODEC_ID_WRAPPED_AVFRAME)) {
+            v.encoder = container->videoEncoders.front();
+            shared.warn("The pictures come uncompressed and would need hundreds of megabytes per second. They were encoded with " + v.encoder + ".");
+        }
+    if (v.speed.empty())
+        v.speed = v.encoder == "libx264" || v.encoder == "libx265" ? "veryfast" : v.encoder == "libsvtav1" ? "10" : "";
+}
+
 XvResult XvTranscoder::Impl::run(const std::function<void(const XvProgress &)> &callback)
 {
     initFFmpeg();
@@ -1159,6 +1202,7 @@ XvResult XvTranscoder::Impl::run(const std::function<void(const XvProgress &)> &
     try {
         check();
         openClips();
+        adaptToDevices();
         resolveCopies();
         const XvEncoderInfo *encoder = XvCatalog::encoder(settings.video.encoder);
         const bool video = std::any_of(clips.begin(), clips.end(), [](const auto &c) { return c->video >= 0; });
@@ -1187,8 +1231,9 @@ XvResult XvTranscoder::Impl::run(const std::function<void(const XvProgress &)> &
 XvTranscoder::XvTranscoder(XvJob job) : d(std::make_unique<Impl>(std::move(job))) {}
 XvTranscoder::~XvTranscoder() = default;
 
-XvResult XvTranscoder::run(const std::function<void(const XvProgress &)> &progress)
+XvResult XvTranscoder::run(const std::function<void(const XvProgress &)> &progress, const std::function<void(const XvImage &)> &picture)
 {
+    d->shared.picture = picture;
     return d->run(progress);
 }
 

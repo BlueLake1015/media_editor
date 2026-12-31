@@ -15,16 +15,34 @@
 #include <algorithm>
 #include <cmath>
 
+void PreviewWorker::close()
+{
+    std::lock_guard lock(m_mutex);
+    m_preview.reset();
+    m_url.clear();
+}
+
+void PreviewWorker::abort()
+{
+    std::lock_guard lock(m_mutex);
+    if (m_preview)
+        m_preview->abort();
+}
+
 void PreviewWorker::render(const PreviewRequest &r)
 {
     if (r.serial != latest)
         return; // a newer one waits already
     if (!m_preview || m_url != r.url) {
-        m_preview = std::make_unique<XvPreview>();
+        close();
+        {
+            std::lock_guard lock(m_mutex);
+            m_preview = std::make_unique<XvPreview>();
+        }
         m_url = r.url;
         if (!m_preview->open(r.url.toStdString())) {
             emit ready(r.serial, {}, QString::fromStdString(m_preview->error()));
-            m_preview.reset();
+            close();
             return;
         }
     }
@@ -41,10 +59,15 @@ PreviewPanel::PreviewPanel(QWidget *parent)
     m_worker->moveToThread(&m_thread);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(this, &PreviewPanel::requested, m_worker, &PreviewWorker::render);
+    connect(this, &PreviewPanel::closeWanted, m_worker, &PreviewWorker::close);
     connect(m_worker, &PreviewWorker::ready, this, [this](int serial, const QImage &image, const QString &error) {
         if (serial != m_serial)
             return;
         m_picture = image;
+        if (m_live && !image.isNull()) {
+            emit pictureShown(m_id, image);
+            m_delay.start(50); // the next one
+        }
         if (image.isNull())
             m_canvas->showMessage(error);
         else if (m_mode == Crop)
@@ -105,6 +128,7 @@ PreviewPanel::PreviewPanel(QWidget *parent)
 PreviewPanel::~PreviewPanel()
 {
     m_worker->latest = -1;
+    m_worker->abort();
     m_thread.quit();
     m_thread.wait();
 }
@@ -123,7 +147,11 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
     m_id = id;
     if (other)
         stopPlaying();
-    m_hasVideo = m_hasSound = false;
+    if (other && m_live) { // the light of a camera goes out
+        m_worker->latest = ++m_serial;
+        emit closeWanted();
+    }
+    m_hasVideo = m_hasSound = m_live = false;
     m_output = output;
     if (source && source->isReadable()) {
         m_url = source->url;
@@ -132,7 +160,8 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
             m_track = *v;
             m_hasVideo = true;
         }
-        m_hasSound = !m_hasVideo && source->info.best(XvTrackType::Audio);
+        m_live = source->info.live;
+        m_hasSound = !m_hasVideo && !m_live && source->info.best(XvTrackType::Audio);
         if (other || m_duration != source->info.duration) {
             m_duration = source->info.duration;
             const QSignalBlocker blocker(m_slider);
@@ -159,13 +188,41 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
         m_canvas->showMessage(source->message);
     else if (m_hasSound)
         m_canvas->showMessage(source->title);
+    else if (m_live && !m_hasVideo)
+        m_canvas->showMessage(tr("%1\n\nPress Start to record").arg(source->title));
     else if (!m_hasVideo)
         m_canvas->showMessage(tr("This file has no video"));
     refresh();
 }
 
+void PreviewPanel::setRecording(bool recording)
+{
+    m_recording = recording;
+    if (!recording) {
+        refresh();
+        return;
+    }
+    m_delay.stop();
+    m_worker->latest = ++m_serial;
+    m_worker->abort();
+    // The device has to be free before the recording opens it
+    QMetaObject::invokeMethod(m_worker, &PreviewWorker::close, Qt::BlockingQueuedConnection);
+}
+
+void PreviewPanel::showRecorded(int id, const QImage &image)
+{
+    if (id != m_id || image.isNull())
+        return;
+    m_picture = image;
+    m_canvas->showResult(image, {}); // the logo is in it already
+}
+
 void PreviewPanel::updateTime()
 {
+    if (m_live) {
+        m_time->setText(tr("Live"));
+        return;
+    }
     // Without a known end, for example internet radio, the slider cannot tell the time
     const double now = m_hasSound && m_duration <= 0 && m_player ? m_player->position() : m_slider->value() / 1000.0;
     m_time->setText(m_hasVideo || m_hasSound ? formatTime(now, true) + (m_duration > 0 ? QStringLiteral(" / ") + formatTime(m_duration, true) : QString()) : QString());
@@ -245,8 +302,13 @@ void PreviewPanel::send()
 {
     if (m_hasSound && m_player && (m_player->state() == XvPlayer::State::Playing || m_player->state() == XvPlayer::State::Paused))
         m_player->seek(m_slider->value() / 1000.0);
-    if (!m_hasVideo)
+    if (!m_hasVideo || (m_live && m_recording))
         return;
+    if (m_live && (!isVisible() || window()->isMinimized())) { // nobody looks
+        emit closeWanted();
+        m_delay.start(500);
+        return;
+    }
     PreviewRequest r;
     r.serial = ++m_serial;
     m_worker->latest = m_serial;

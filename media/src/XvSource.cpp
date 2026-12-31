@@ -1,8 +1,13 @@
 #include "XvSource.h"
 
 #include "XvCharset.h"
+#include "XvLoopback.h"
 #include "XvMidi.h"
 #include "XvVlcBridge.h"
+
+extern "C" {
+#include <libavutil/time.h>
+}
 
 #include <algorithm>
 #include <cmath>
@@ -66,10 +71,16 @@ Source::Source(const std::string &url, XvBackend backend, const std::atomic<bool
           if (io)
               av_freep(&io->buffer);
           avio_context_free(&io);
-      })
+      }),
+      m_clock(options.clock)
 {
     initFFmpeg();
     m_info.url = url;
+    if (XvIsCapture(url)) {
+        openCapture();
+        readInfo();
+        return;
+    }
     DvdTitle dvd;
     const bool disc = isDisc(url);
     const bool readableDisc = parseDvd(url, dvd) && av_find_input_format("dvdvideo");
@@ -134,6 +145,143 @@ void Source::openFFmpeg()
     m_info.backend = XvBackend::FFmpeg;
     m_offset = m_format->start_time != AV_NOPTS_VALUE ? -m_format->start_time : 0;
     orderTracks();
+}
+
+void Source::openCapture()
+{
+    const CaptureRequest request = parseCapture(m_url);
+    // Some devices never deliver anything, and FFmpeg would wait for good
+    struct Patience {
+        const Interrupt &interrupt;
+        int64_t end = av_gettime() + 15 * int64_t(AV_TIME_BASE);
+    } patience{m_interrupt};
+    const AVIOInterruptCB impatient = {[](void *p) { return int(static_cast<Patience *>(p)->interrupt() || av_gettime() > static_cast<Patience *>(p)->end); }, &patience};
+
+    std::vector<CaptureAttempt> attempts;
+#ifdef _WIN32
+    if (request.kind == XvDeviceKind::SystemSound && request.device.rfind("lavfi:", 0) != 0) {
+        m_loopback = std::make_unique<Loopback>(request.device, m_interrupt);
+        constexpr int bufferSize = 4096;
+        m_io.reset(avio_alloc_context(static_cast<unsigned char *>(av_malloc(bufferSize)), bufferSize, 0, m_loopback.get(),
+                                      [](void *sound, uint8_t *buffer, int size) {
+                                          const int count = static_cast<Loopback *>(sound)->read(buffer, size);
+                                          return count > 0 ? count : AVERROR_EXIT;
+                                      },
+                                      nullptr, nullptr));
+        attempts = {{"wav", "", {{"ignore_length", "1"}}}};
+    }
+#endif
+    if (attempts.empty())
+        attempts = captureAttempts(request);
+
+    int error = AVERROR_UNKNOWN;
+    for (const CaptureAttempt &a : attempts) {
+        const AVInputFormat *format = av_find_input_format(a.format.c_str());
+        if (!format)
+            throw Error("This FFmpeg cannot record from here: it lacks \"" + a.format + "\"");
+        AVFormatContext *c = avformat_alloc_context();
+        c->interrupt_callback = impatient;
+        c->video_codec_id = a.codec;
+        if (m_io)
+            c->pb = m_io.get();
+        c->flags |= AVFMT_FLAG_NONBLOCK | AVFMT_FLAG_NOBUFFER;
+        c->probesize = 100000000; // uncompressed pictures are large
+        c->max_analyze_duration = AV_TIME_BASE / 2;
+        c->fps_probe_size = 0;
+        Dictionary options;
+        for (const auto &[name, text] : a.options)
+            options.set(name.c_str(), text);
+        forgetReason();
+        error = avformat_open_input(&c, a.url.c_str(), format, &options.d);
+        if (error >= 0) {
+            m_format.reset(c);
+            error = avformat_find_stream_info(c, nullptr);
+            if (error >= 0 && usable())
+                break;
+            m_format.reset();
+            error = std::min(error, AVERROR_INVALIDDATA);
+        }
+        log(LogLevel::Info, a.format + " " + a.url + ": " + errorString(error));
+        if (m_interrupt())
+            throw Cancelled();
+        if (error == AVERROR(EBUSY))
+            throw Error("Another program uses this device");
+        if (av_gettime() > patience.end)
+            throw Error("The device delivers nothing");
+    }
+    if (!m_format)
+        failWithReason("This device cannot be used", error);
+    m_format->interrupt_callback = {interrupted, const_cast<Interrupt *>(&m_interrupt)};
+    m_info.backend = XvBackend::FFmpeg;
+    m_info.live = true;
+    orderTracks();
+    m_live.resize(m_streams.size());
+}
+
+// Data with the time at which it was captured
+bool Source::readLive(AVPacket *packet)
+{
+    int64_t since = av_gettime();
+    for (;; av_packet_unref(packet)) {
+        if (*m_interrupt.abort)
+            throw Cancelled();
+        if (m_interrupt()) // stopped
+            return false;
+        const int64_t before = av_gettime();
+        const int error = av_read_frame(m_format.get(), packet);
+        const int64_t now = av_gettime();
+        if (error == AVERROR(EAGAIN) || now - before > 2000) // some devices say that there is nothing, others wait
+            for (Live &live : m_live)
+                live.waiting = false;
+        if (error == AVERROR(EAGAIN)) {
+            if (now - since > 10 * int64_t(AV_TIME_BASE)) {
+                m_broken = "the device no longer delivers anything";
+                return false;
+            }
+            av_usleep(2000);
+            continue;
+        }
+        if (error < 0) {
+            if (!m_interrupt())
+                m_broken = error == AVERROR_EOF ? "the device was removed" : errorString(error);
+            else if (*m_interrupt.abort)
+                throw Cancelled();
+            return false;
+        }
+        since = now;
+        const auto track = std::find(m_streams.begin(), m_streams.end(), packet->stream_index);
+        if (track == m_streams.end() || track - m_streams.begin() >= std::ptrdiff_t(m_live.size()))
+            continue;
+        packet->stream_index = int(track - m_streams.begin());
+        const AVStream *s = stream(packet->stream_index);
+        Live &live = m_live[size_t(packet->stream_index)];
+        const bool sound = s->codecpar->codec_type == AVMEDIA_TYPE_AUDIO;
+        int64_t begin = 0, length = 0;
+        if (sound && s->codecpar->sample_rate > 0) {
+            const int samples = av_get_audio_frame_duration2(s->codecpar, packet->size);
+            begin = av_rescale(live.samples, AV_TIME_BASE, s->codecpar->sample_rate);
+            live.samples += samples;
+            length = av_rescale(live.samples, AV_TIME_BASE, s->codecpar->sample_rate) - begin;
+        } else {
+            const int64_t stamp = packet->pts != AV_NOPTS_VALUE ? packet->pts : packet->dts;
+            begin = stamp != AV_NOPTS_VALUE ? av_rescale_q(stamp, s->time_base, AV_TIME_BASE_Q) : now;
+        }
+        const int64_t wall = live.clock.wall(begin + length, now) - length;
+        if (sound && live.waiting && m_clock)
+            continue;
+        m_age = now - wall;
+        if (m_firstWall == 0)
+            m_firstWall = wall;
+        const int64_t time = m_clock ? m_clock->map(wall) : wall - m_firstWall;
+        if (time < 0 || time <= live.last)
+            continue;
+        live.last = time;
+        if (!sound)
+            ++m_pictures;
+        packet->pts = packet->dts = av_rescale_q(time, AV_TIME_BASE_Q, s->time_base);
+        packet->pos = -1;
+        return true;
+    }
 }
 
 // The sound comes from the synthesizer in the form of a WAV file
@@ -267,6 +415,10 @@ void Source::readInfo()
     if (m_bridge)
         m_info.duration = m_bridge->duration();
     m_info.bitRate = m_bridge ? 0 : f->bit_rate;
+    if (m_info.live) {
+        m_info.duration = 0;
+        m_info.containerName = "Live";
+    }
     if (m_midi) {
         m_info.midi = true;
         m_info.container = "midi";
@@ -374,6 +526,8 @@ bool Source::convertText(const uint8_t *text, int size, std::string &converted)
 
 bool Source::read(AVPacket *packet)
 {
+    if (m_info.live)
+        return readLive(packet);
     for (;;) {
         if (*m_interrupt.abort)
             throw Cancelled();
@@ -442,6 +596,8 @@ bool Source::read(AVPacket *packet)
 
 void Source::seek(double seconds)
 {
+    if (m_info.live)
+        return;
     if (m_midi) {
         openMidi(seconds);
         return;

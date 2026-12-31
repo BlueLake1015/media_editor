@@ -3,7 +3,7 @@
 # The brightness of most clips tells the number of the frame: 16 + number % 200.
 set -euo pipefail
 dir=$1 ffmpeg=$2
-version=11
+version=12
 [ -f "$dir/done-$version" ] && exit 0
 rm -rf "$dir" && mkdir -p "$dir/umlaut äöü 100%" && cd "$dir"
 ff() { "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
@@ -26,6 +26,8 @@ ff -f lavfi -i "testsrc2=s=1280x720:r=50:d=20" -f lavfi -i "sine=300:d=20" -c:v 
 ff -f lavfi -i "testsrc2=s=640x360:r=25:d=6" -c:v libx264 -preset ultrafast -crf 10 detail.mp4 &
 ff -f lavfi -i "sine=440:r=96000:d=2,aformat=channel_layouts=5.1" -c:a flac -sample_fmt s32 surround.flac &
 ff -f lavfi -i "sine=440:r=44100:d=3" song.mp3 &
+# FFmpeg's AAC encoder can hang when sound begins after silence
+ff -f lavfi -i "aevalsrc='if(lt(mod(t,1),0.1),0.5*sin(2*PI*1000*t),0)':s=48000,atrim=0.1:4.1,asetpts=PTS-STARTPTS" beeps.wav &
 ff -f lavfi -i "color=orange:s=200x200" -frames:v 1 picture.jpg &
 ff -f lavfi -i "testsrc2=s=720x576:r=25:d=2,setsar=64/45" -c:v mpeg2video -q:v 3 anamorphic.mpg &
 # A white bar that moves 8 pixels per field: with both fields in one picture its edges are combs

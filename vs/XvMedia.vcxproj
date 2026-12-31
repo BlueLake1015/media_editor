@@ -45,6 +45,7 @@
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
+    <ClInclude Include="..\media\include\XvMedia\XvCapture.h" />
     <ClInclude Include="..\media\include\XvMedia\XvCatalog.h" />
     <ClInclude Include="..\media\include\XvMedia\XvExport.h" />
     <ClInclude Include="..\media\include\XvMedia\XvMediaInfo.h" />
@@ -54,11 +55,13 @@
     <ClInclude Include="..\media\include\XvMedia\XvSettings.h" />
     <ClInclude Include="..\media\include\XvMedia\XvTranscoder.h" />
     <ClInclude Include="..\media\src\XvAudioChain.h" />
+    <ClInclude Include="..\media\src\XvCapture.h" />
     <ClInclude Include="..\media\src\XvCatalogTables.h" />
     <ClInclude Include="..\media\src\XvCharset.h" />
     <ClInclude Include="..\media\src\XvEncoder.h" />
     <ClInclude Include="..\media\src\XvFFmpeg.h" />
     <ClInclude Include="..\media\src\XvGeometry.h" />
+    <ClInclude Include="..\media\src\XvLoopback.h" />
     <ClInclude Include="..\media\src\XvMidi.h" />
     <ClInclude Include="..\media\src\XvMuxer.h" />
     <ClInclude Include="..\media\src\XvQueue.h" />
@@ -69,11 +72,13 @@
   </ItemGroup>
   <ItemGroup>
     <ClCompile Include="..\media\src\XvAudioChain.cpp" />
+    <ClCompile Include="..\media\src\XvCapture.cpp" />
     <ClCompile Include="..\media\src\XvCatalog.cpp" />
     <ClCompile Include="..\media\src\XvCharset.cpp" />
     <ClCompile Include="..\media\src\XvEncoder.cpp" />
     <ClCompile Include="..\media\src\XvFFmpeg.cpp" />
     <ClCompile Include="..\media\src\XvGeometry.cpp" />
+    <ClCompile Include="..\media\src\XvLoopback.cpp" />
     <ClCompile Include="..\media\src\XvMidi.cpp" />
     <ClCompile Include="..\media\src\XvMuxer.cpp" />
     <ClCompile Include="..\media\src\XvPlayer.cpp" />

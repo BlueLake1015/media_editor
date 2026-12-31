@@ -51,7 +51,7 @@ if(WIN32 AND NOT LIBVLC_ROOT AND EXISTS "${PROJECT_SOURCE_DIR}/deps/vlc-3.0.24/s
 endif()
 
 find_package(Threads REQUIRED)
-find_package(FFmpeg 6.1 REQUIRED COMPONENTS avcodec avfilter avformat avutil swresample swscale)
+find_package(FFmpeg 6.1 REQUIRED COMPONENTS avcodec avdevice avfilter avformat avutil swresample swscale)
 
 add_subdirectory(media)
 if(XV_BUILD_TESTS)
