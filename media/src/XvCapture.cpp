@@ -28,30 +28,6 @@ namespace {
 constexpr char scheme[] = "capture://";
 constexpr const char *kinds[] = {"screen", "camera", "microphone", "sound"};
 
-std::string encode(const std::string &text)
-{
-    std::string out;
-    for (const unsigned char c : text) {
-        char hex[4];
-        std::snprintf(hex, sizeof hex, "%%%02X", c);
-        out += std::isalnum(c) ? std::string(1, char(c)) : std::string(hex);
-    }
-    return out;
-}
-
-std::string decode(const std::string &text)
-{
-    std::string out;
-    for (size_t i = 0; i < text.size(); ++i)
-        if (text[i] == '%' && i + 2 < text.size()) {
-            out += char(std::strtol(text.substr(i + 1, 2).c_str(), nullptr, 16));
-            i += 2;
-        } else {
-            out += text[i];
-        }
-    return out;
-}
-
 void registerDevices()
 {
     static std::once_flag once;
@@ -240,19 +216,12 @@ CaptureRequest parseCapture(const std::string &url)
 {
     CaptureRequest r;
     const std::string rest = url.substr(std::min(url.size(), sizeof scheme - 1));
-    const size_t question = rest.find('?');
-    const std::string kind = rest.substr(0, question);
+    const std::string kind = rest.substr(0, rest.find('?'));
     const auto known = std::find(std::begin(kinds), std::end(kinds), kind);
     if (known == std::end(kinds))
         throw Error("Unknown device: " + url);
     r.kind = XvDeviceKind(known - std::begin(kinds));
-    for (size_t at = question; at != std::string::npos;) {
-        const size_t next = rest.find('&', ++at);
-        const std::string part = rest.substr(at, next == std::string::npos ? next : next - at);
-        if (const size_t equals = part.find('='); equals != std::string::npos)
-            r.values[part.substr(0, equals)] = decode(part.substr(equals + 1));
-        at = next;
-    }
+    r.values = addressValues(url);
     r.device = r.values["device"];
     return r;
 }
@@ -369,7 +338,7 @@ std::vector<XvDevice> XvDevices(XvDeviceKind kind, std::string *problem)
 
 std::string XvCaptureUrl(const XvDevice &device, const XvCaptureSettings &settings)
 {
-    std::string url = std::string(xv::scheme) + xv::kinds[int(device.kind)] + "?device=" + xv::encode(device.id);
+    std::string url = std::string(xv::scheme) + xv::kinds[int(device.kind)] + "?device=" + xv::encodeAddress(device.id);
     const auto add = [&](const char *name, const std::string &value) { url += std::string("&") + name + "=" + value; };
     if (device.kind == XvDeviceKind::Screen) {
         add("x", std::to_string(device.x));

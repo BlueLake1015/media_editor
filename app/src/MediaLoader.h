@@ -19,7 +19,7 @@ public:
 
 signals:
     void loaded(int id, const XvMediaInfo &info, const QImage &thumbnail);
-    void failed(int id, const QString &error);
+    void failed(int id, const QString &url, const QString &error);
     void isList(int id, const std::vector<XvEntry> &entries); // an archive, a playlist or a disc
 
 private:

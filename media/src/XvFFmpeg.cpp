@@ -131,6 +131,43 @@ int bitDepth(AVPixelFormat format)
     return d ? d->comp[0].depth : 0;
 }
 
+std::string encodeAddress(const std::string &text)
+{
+    std::string out;
+    for (const unsigned char c : text) {
+        char hex[4];
+        std::snprintf(hex, sizeof hex, "%%%02X", c);
+        out += std::isalnum(c) ? std::string(1, char(c)) : std::string(hex);
+    }
+    return out;
+}
+
+static std::string decode(const std::string &text)
+{
+    std::string out;
+    for (size_t i = 0; i < text.size(); ++i)
+        if (text[i] == '%' && i + 2 < text.size()) {
+            out += char(std::strtol(text.substr(i + 1, 2).c_str(), nullptr, 16));
+            i += 2;
+        } else {
+            out += text[i];
+        }
+    return out;
+}
+
+std::map<std::string, std::string> addressValues(const std::string &url)
+{
+    std::map<std::string, std::string> values;
+    for (size_t at = url.find('?'); at != std::string::npos;) {
+        const size_t next = url.find('&', ++at);
+        const std::string part = url.substr(at, next == std::string::npos ? next : next - at);
+        if (const size_t equals = part.find('='); equals != std::string::npos)
+            values[part.substr(0, equals)] = decode(part.substr(equals + 1));
+        at = next;
+    }
+    return values;
+}
+
 bool isRgb(AVPixelFormat format)
 {
     const AVPixFmtDescriptor *d = av_pix_fmt_desc_get(format);

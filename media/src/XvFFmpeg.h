@@ -21,6 +21,7 @@ extern "C" {
 
 #include <atomic>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -109,6 +110,9 @@ inline std::filesystem::path toPath(const std::string &utf8)
     return std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
 }
 std::string number(double value); // "0.5", never "0,5"
+// For own addresses, "scheme://what?name=value&name=value"
+std::string encodeAddress(const std::string &text);
+std::map<std::string, std::string> addressValues(const std::string &url);
 int bitDepth(AVPixelFormat format);
 bool isRgb(AVPixelFormat format);
 

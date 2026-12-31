@@ -1,5 +1,7 @@
 #include "EncodingPanel.h"
 
+#include <XvMedia/XvRawVideo.h>
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
@@ -212,6 +214,8 @@ EncodingPanel::EncodingPanel(QWidget *parent)
         m_updating = false;
     });
     connect(m_container, &QComboBox::activated, this, [this] {
+        if (m_settings.container == "yuv") // it knows more pixel formats than others
+            m_settings.video.pixelFormat.clear();
         m_settings.container = text(m_container);
         m_settings.muxerOptions.clear(); // of the old one
         // Encoders that the new container has not got are replaced by its usual ones
@@ -461,7 +465,12 @@ void EncodingPanel::showVideo()
     fill(m_profile, e->profiles, tr("Automatic"), v.profile);
     fill(m_tune, e->tunes, tr("Nothing special"), v.tune);
     fill(m_level, same(e->levels), tr("Automatic"), v.level);
-    fill(m_pixelFormat, same(e->pixelFormats), tr("Automatic"), v.pixelFormat);
+    std::vector<XvChoice> formats = same(e->pixelFormats);
+    if (m_settings.container == "yuv") {
+        formats = XvRawFormats();
+        std::erase_if(formats, [](const XvChoice &c) { return c.value == "yv12"; }); // FFmpeg only reads it
+    }
+    fill(m_pixelFormat, formats, m_settings.container == "yuv" ? tr("As the source") : tr("Automatic"), v.pixelFormat);
     select(m_frameRate, v.frameRate, tr("%1 fps").arg(QLocale().toString(v.frameRate, 'g', 5)));
 
     while (m_size->count() > 8)
@@ -481,7 +490,7 @@ void EncodingPanel::showVideo()
 
     m_advanced->setRowVisible(m_tune, !e->tunes.empty());
     m_advanced->setRowVisible(m_level, !e->levels.empty());
-    m_advanced->setRowVisible(m_pixelFormat, e->pixelFormats.size() > 1);
+    m_advanced->setRowVisible(m_pixelFormat, formats.size() > 1);
     m_advanced->setRowVisible(m_maxBitrate, e->hasBitrate);
     for (QSpinBox *b : {m_gop, m_bFrames, m_refFrames})
         m_advanced->setRowVisible(b, e->gopControl);

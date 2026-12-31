@@ -3,6 +3,7 @@
 #include "XvCapture.h"
 #include "XvFFmpeg.h"
 #include "XvMedia/XvMediaInfo.h"
+#include "XvMedia/XvRawVideo.h"
 
 #include <atomic>
 #include <deque>
@@ -65,6 +66,7 @@ private:
     void openVlc(double startTime);
     void openMidi(double startTime);
     void openCapture();
+    void openRaw(const std::string &file, XvRawVideo video);
     bool readLive(AVPacket *packet);
     void readInfo();
     void orderTracks();
@@ -101,6 +103,7 @@ private:
     int64_t m_firstWall = 0;
     std::atomic<int64_t> m_age{0}, m_pictures{0};
     std::string m_broken;
+    int64_t m_pictureBytes = 0; // of raw video
 };
 
 } // namespace xv

@@ -217,6 +217,7 @@ inline constexpr ContainerRecipe containerRecipes[] = {
     {"apng", "apng", "png", "Animated PNG", "apng", "", "", false, "plays=0"},
     {"images", "image2", "png", "Image sequence", "png,mjpeg,tiff,bmp", "", "", false, ""},
     {"y4m", "yuv4mpegpipe", "y4m", "Y4M (uncompressed)", "rawvideo", "", "", false, ""},
+    {"yuv", "rawvideo", "yuv", "Raw video (YUV, without a header)", "rawvideo", "", "", false, ""},
     // Audio only
     {"mp3", "mp3", "mp3", "MP3", "", "libmp3lame", "", false, "id3v2_version=3"},
     {"m4a", "ipod", "m4a", "M4A", "", XV_AAC ",alac", "", false, XV_MOV_OPTIONS},

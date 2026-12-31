@@ -5,6 +5,7 @@
 #include "XvMedia/XvMidi.h"
 #include "XvMedia/XvPlayer.h"
 #include "XvMedia/XvPreview.h"
+#include "XvMedia/XvRawVideo.h"
 #include "XvMedia/XvTranscoder.h"
 
 extern "C" {
@@ -332,6 +333,10 @@ static void testPresets()
         if (result != XvResult::Done)
             return;
         std::string file = j.outputPath;
+        if (p.settings.container == "yuv") { // see testRaw
+            CHECK(fs::file_size(file) == 50 * 320 * 180 * 3 / 2, "yuv: %zu bytes", size_t(fs::file_size(file)));
+            return;
+        }
         if (p.settings.container == "images")
             file.insert(file.rfind('.'), "_%05d");
         const Decoded d = decode(file);
@@ -407,6 +412,11 @@ static void testMatrix(int part, int parts)
         std::string file = j.outputPath;
         if (p.container == "images")
             file.insert(file.rfind('.'), "_%05d");
+        if (p.container == "yuv") { // cannot be opened without knowing the size
+            XvJob back = job({XvRawVideoUrl(file, {320, 180, "yuv420p", 25})}, lossless(), name + "/back.mkv");
+            CHECK(XvTranscoder(back).run() == XvResult::Done, "%s", name.c_str());
+            file = back.outputPath;
+        }
         const Decoded d = decode(file);
         CHECK(d.error.empty(), "%s: %s", name.c_str(), d.error.c_str());
         if (p.video != XvNone && p.container != "gif") {
@@ -1199,6 +1209,160 @@ static void testCapture()
     CHECK(voice.result == XvResult::Done && double(voice.d.sound.size()) / std::max(1, voice.d.rate) > 1.2 && loudness(voice.d, 0, 1.2) > 0.005, "%s", lastError.c_str());
 }
 
+static void testRaw()
+{
+    const auto input = [](const std::string &url) {
+        XvInput i;
+        i.url = url;
+        return i;
+    };
+    const auto told = [](const std::string &name) {
+        const XvRawVideo r = XvGuessRawVideo(name);
+        return r.isSet() ? XvRawVideoName(r) : "unknown";
+    };
+    for (const auto &[name, expected] : std::map<std::string, std::string>{
+             {"BasketballDrive_1920x1080_50.yuv", "1920x1080_50fps_yuv420p"},
+             {"/x/800x600/Kimono1_1920x1080_24_10bit_420.yuv", "1920x1080_24fps_yuv420p10le"},
+             {"akiyo_qcif.yuv", "176x144_25fps_yuv420p"},
+             {"C:\\clips\\Foreman_CIF.YUV", "352x288_25fps_yuv420p"},
+             {"clip-1280x720p60.nv12", "1280x720_60fps_nv12"},
+             {"Film 3840\xc3\x97" "2160 29.97fps p010.yuv", "3840x2160_29.97fps_p010le"},
+             {"a_1080p25_yuv422p10le.yuv", "1920x1080_25fps_yuv422p10le"},
+             {"a_640x480_bgra.rgb", "640x480_25fps_bgra"},
+             {"a_640x480.rgb", "640x480_25fps_rgb24"},
+             {"x264_120x80_yv12_23.976fps.yuv", "120x80_23.976fps_yv12"},
+             {"http://example.org/a_320x240_15.yuv?size=640x480", "320x240_15fps_yuv420p"},
+             {"300_frames.yuv", "unknown"}})
+        if (name.rfind("http", 0) != 0) // would ask the server
+            CHECK(told(name) == expected, "%s: %s", name.c_str(), told(name).c_str());
+    CHECK(XvIsRawVideo("a.YUV") && XvIsRawVideo("rawvideo://?width=1") && !XvIsRawVideo("a.y4m") && !XvIsRawVideo("yuv"), "names");
+
+    XvOutputSettings raw;
+    raw.container = "yuv";
+    raw.video.encoder = "rawvideo";
+    raw.audio.encoder = "aac"; // there is no place for it
+    XvMediaInfo info;
+    std::string error;
+    CHECK(XvProbe(media + "/short50.mkv", info, error), "%s", error.c_str());
+    const XvTrack detail = *info.best(XvTrackType::Video);
+    const Decoded direct = convert(job({"short50.mkv"}, lossless(), "direct.mkv"), 10);
+
+    // There and back again in every format, with and without a name that tells it
+    std::vector<XvChoice> formats = XvRawFormats();
+    std::erase_if(formats, [](const XvChoice &c) { return c.value == "yv12"; });
+    CHECK(formats.size() > 20, "%zu formats", formats.size());
+    parallel(formats, 6, [&](const XvChoice &c) {
+        XvOutputSettings o = raw;
+        o.video.pixelFormat = c.value;
+        const XvRawVideo expected = XvRawResult(detail, {}, o);
+        const std::string name = "d_" + XvRawVideoName(expected) + ".yuv";
+        CHECK(expected.width == 640 && expected.height == 360 && expected.frameRate == 25 && expected.pixelFormat == c.value, "%s", name.c_str());
+        XvJob j = job({"short50.mkv"}, o, name);
+        XvTranscoder t(j);
+        CHECK(t.run() == XvResult::Done, "%s: %s", name.c_str(), t.error().c_str());
+        CHECK(int64_t(fs::file_size(j.outputPath)) == 50 * XvRawPictureBytes(expected), "%s", name.c_str());
+        CHECK(XvGuessRawVideo(j.outputPath) == expected, "%s: %s", name.c_str(), told(j.outputPath).c_str());
+        XvJob back = job({}, lossless(), c.value + ".mkv");
+        back.inputs.push_back(input(j.outputPath));
+        XvTranscoder u(back);
+        CHECK(u.run() == XvResult::Done && u.warnings().empty(), "%s: %s", name.c_str(), u.error().c_str());
+        const Decoded d = decode(back.outputPath, 10);
+        CHECK(d.times.size() == 50 && near(d.times.back(), 49 / 25.0, 0.001) && d.width == 640, "%s: %zu pictures", name.c_str(), d.times.size());
+        if (c.value.rfind("gray", 0) != 0 && d.pictures.size() == direct.pictures.size() && !d.pictures.empty()) {
+            double difference = 0;
+            for (size_t i = 0; i < d.pictures[9].size(); ++i)
+                difference += std::abs(int(d.pictures[9][i]) - direct.pictures[9][i]);
+            CHECK(difference / double(d.pictures[9].size()) < 4, "%s: differs by %g", name.c_str(), difference / double(d.pictures[9].size()));
+        }
+        const std::string dark = out + "/" + c.value + "/plain.yuv";
+        const bool guessed = c.value == "yuv420p" || c.value == "nv12" || c.value == "yuv422p" || c.value == "uyvy422" || c.value == "yuyv422"
+            || c.value == "yuv420p10le" || c.value == "p010le" || c.value == "yuv444p";
+        if (guessed) {
+            fs::create_directories(out + "/" + c.value);
+            fs::rename(j.outputPath, dark);
+            CHECK(XvGuessRawVideo(dark) == expected, "%s from its content: %s", c.value.c_str(), told(dark).c_str());
+        }
+    });
+
+    // Colours, and the same with the planes exchanged
+    XvJob colours = job({"colours.mkv"}, raw, "colours_320x180.yuv");
+    colours.output.video.pixelFormat = "yuv420p";
+    CHECK(run(colours), "%s", lastError.c_str());
+    XvPreview p;
+    CHECK(p.open(colours.outputPath) && p.info().raw && p.info().raw->width == 320, "%s", p.error().c_str());
+    const XvImage i420 = p.source(0);
+    CHECK(i420.width == 320 && colour(i420.rgba.data() + (20 * 320 + 20) * 4, 255, 0, 0, 16), "red is %d %d %d", i420.rgba[25680], i420.rgba[25681], i420.rgba[25682]);
+    CHECK(p.open(XvRawVideoUrl(colours.outputPath, {320, 180, "yv12", 25})), "%s", p.error().c_str());
+    const XvImage yv12 = p.source(0);
+    CHECK(yv12.isValid() && yv12.rgba[(20 * 320 + 20) * 4 + 2] > 150 && yv12.rgba[(20 * 320 + 20) * 4] < 60, "red has to become blue");
+
+    // The time of single pictures, at the frame rate of the address
+    XvJob numbers = job({"a.mp4"}, raw, "numbers 100% äöü #1_320x180.yuv");
+    CHECK(run(numbers), "%s", lastError.c_str());
+    for (const double rate : {25.0, 29.97, 240.0}) {
+        const std::string url = XvRawVideoUrl(numbers.outputPath, {320, 180, "yuv420p", rate});
+        const double exact = rate == 29.97 ? 30000.0 / 1001 : rate;
+        CHECK(p.open(url) && near(p.info().duration, 100 / exact, 0.001) && near(p.info().tracks[0].frameRate, exact, 0.001), "%g fps: %g s", rate, p.info().duration);
+        CHECK(p.info().url == url && p.info().size == int64_t(100) * 320 * 180 * 3 / 2, "%s", p.info().url.c_str());
+        for (const int n : {0, 57, 99, 3}) {
+            const XvImage image = p.source(n / exact + 0.001);
+            const int shown = image.isValid() ? int(std::lround(image.rgba[0] * 219 / 255.0)) : -1;
+            CHECK(near(shown, n, 1.1), "%g fps: picture %d instead of %d", rate, shown, n);
+        }
+    }
+    XvJob fast = job({}, lossless(), "fast.mkv");
+    fast.inputs.push_back(input(XvRawVideoUrl(numbers.outputPath, {320, 180, "yuv420p", 240})));
+    CHECK(near(double(convert(fast).times.size()), 100, 0), "240 fps");
+
+    // Copying: only from raw to raw
+    XvJob copy = job({}, raw, "copy_320x180.yuv");
+    copy.inputs.push_back(input(numbers.outputPath));
+    copy.output.video.encoder = XvCopy;
+    CHECK(run(copy) && lastWarnings.empty(), "%s", lastError.c_str());
+    const auto content = [](const std::string &file) {
+        std::ifstream in(path8(file), std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    CHECK(content(copy.outputPath) == content(numbers.outputPath), "the copy differs");
+    copy.output.container = "mkv";
+    copy.outputPath = out + "/copied.mkv";
+    CHECK(run(copy) && lastWarnings.size() == 1 && decode(copy.outputPath).codecs[0] != "rawvideo", "%s", lastError.c_str());
+    XvJob compressed = job({"a.mp4"}, copy.output, "compressed_320x180.yuv");
+    compressed.output.container = "yuv";
+    CHECK(run(compressed) && content(compressed.outputPath) == content(numbers.outputPath), "%s", lastError.c_str());
+
+    XvJob joined = job({"b.mp4"}, lossless(), "joined.mkv");
+    joined.inputs.push_back(input(numbers.outputPath));
+    const Decoded j = convert(joined);
+    CHECK(near(double(j.brightness.size()), 150, 1) && near(frameNumber(j.brightness[60]), 10, 2), "%zu pictures", j.brightness.size());
+
+    // What can be wrong
+    const std::string part = out + "/part_320x180.yuv";
+    fs::copy_file(path8(numbers.outputPath), part);
+    fs::resize_file(part, 320 * 180 * 3 / 2 * 7 + 1000);
+    XvJob broken = job({}, lossless(), "part.mkv");
+    broken.inputs.push_back(input(part));
+    CHECK(convert(broken).times.size() == 7 && lastWarnings.size() == 1 && lastWarnings[0].find("not complete") != std::string::npos, "a part of a picture");
+    const auto refused = [&](const std::string &url, const std::string &reason) {
+        const bool opened = XvProbe(url, info, error);
+        CHECK(!opened && error.find(reason) != std::string::npos, "%s: %s", url.c_str(), opened ? "opened" : error.c_str());
+    };
+    fs::copy_file(part, out + "/odd.yuv");
+    refused(out + "/odd.yuv", "size of its pictures");
+    refused(XvRawVideoUrl(part, {4000, 3000, "yuv420p", 25}), "smaller than one picture");
+    refused(XvRawVideoUrl(part, {320, 180, "nonsense", 25}), "nonsense");
+    refused(out + "/missing_320x180.yuv", "does not exist");
+    CHECK(XvListEntries(out + "/odd.yuv").empty(), "no list");
+    XvJob itself = job({}, raw, "part_320x180.yuv");
+    itself.inputs.push_back(input(XvRawVideoUrl(part, {320, 180, "yuv420p", 25})));
+    CHECK(!run(itself) && lastError.find("also a source") != std::string::npos && fs::exists(part), "%s", lastError.c_str());
+
+    XvOutputSettings y4m = raw;
+    y4m.container = "y4m";
+    CHECK(run(job({"a.mp4"}, y4m, "with a header.yuv")), "%s", lastError.c_str());
+    CHECK(XvProbe(out + "/with a header.yuv", info, error) && !info.raw && info.tracks[0].width == 320, "%s", error.c_str());
+}
+
 static void testErrors()
 {
     CHECK(!run(job({"nothing.mp4"}, lossless(), "e.mkv")) && !lastError.empty(), "missing");
@@ -1294,7 +1458,7 @@ int main(int argc, char **argv)
         {"probe", testProbe},     {"presets", testPresets}, {"copy", testCopy},   {"tracks", testTracks},   {"crop", testCrop},
         {"resize", testResize},   {"logo", testLogo},       {"deinterlace", testDeinterlace},       {"join", testJoin},   {"sync", testSync},       {"combine", testCombine},
         {"rates", testRates},     {"audio", testAudio},     {"hdr", testHdr},     {"vlc", testVlc},         {"preview", testPreview},
-        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"capture", testCapture}, {"midi", testMidi}, {"player", testPlayer}, {"encodings", testEncodings}, {"finish", testFinish}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
+        {"errors", testErrors},   {"short", testShort}, {"odd", testOdd}, {"capture", testCapture}, {"midi", testMidi}, {"raw", testRaw}, {"player", testPlayer}, {"encodings", testEncodings}, {"finish", testFinish}, {"old", testOld},   {"catalog", testCatalog}, {"matrix0", [] { testMatrix(0, 4); }}, {"matrix1", [] { testMatrix(1, 4); }},
         {"matrix2", [] { testMatrix(2, 4); }}, {"matrix3", [] { testMatrix(3, 4); }},
         {"bitrate_libx264", [] { testBitrate("libx264"); }}, {"bitrate_libx265", [] { testBitrate("libx265"); }},
         {"bitrate_libvpx-vp9", [] { testBitrate("libvpx-vp9"); }}, {"bitrate_mpeg4", [] { testBitrate("mpeg4"); }},

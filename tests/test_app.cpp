@@ -13,14 +13,18 @@
 #include <XvMedia/XvCatalog.h>
 #include <XvMedia/XvMidi.h>
 #include <XvMedia/XvPreview.h>
+#include <XvMedia/XvRawVideo.h>
+#include <XvMedia/XvTranscoder.h>
 
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMimeData>
 #include <QPushButton>
 #include <QSignalSpy>
 #include <QSlider>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -331,6 +335,98 @@ private slots:
         convert();
         QCOMPARE(source(0).state, Source::State::Done);
         QVERIFY(!source(0).message.contains(QStringLiteral("UTF-8")));
+    }
+
+    // Files that tell nothing about their pictures
+    void rawVideo()
+    {
+        const auto make = [&](const QString &name, int width, int height) {
+            XvJob job;
+            job.inputs.resize(1);
+            job.inputs[0].url = clip(QStringLiteral("detail.mp4")).toStdString();
+            job.inputs[0].edit.size = {width, height, XvFit::Stretch, true};
+            job.output = XvCatalog::preset("yuv")->settings;
+            job.outputPath = m_out.filePath(name).toStdString();
+            QCOMPARE(XvTranscoder(job).run(), XvResult::Done);
+        };
+        make(QStringLiteral("named_320x180_50fps.yuv"), 320, 180);
+        make(QStringLiteral("plain.yuv"), 640, 360);
+        make(QStringLiteral("strange.yuv"), 322, 182);
+        TracksPanel *panel = m_window->tracksPanel();
+        m_window->tabs()->setCurrentIndex(0);
+        m_window->addFiles({clip(QStringLiteral("a.mp4")), m_out.filePath(QStringLiteral("named_320x180_50fps.yuv")), m_out.filePath(QStringLiteral("plain.yuv")),
+                            m_out.filePath(QStringLiteral("strange.yuv"))});
+        const auto read = [&] {
+            return std::none_of(m_window->model()->sources().begin(), m_window->model()->sources().end(), [](const Source &s) { return s.state == Source::State::Reading; });
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 20000);
+        QCOMPARE(m_window->tabs()->currentIndex(), 0);
+        QVERIFY(source(1).raw == (XvRawVideo{320, 180, "yuv420p", 50}));
+        QCOMPARE(source(1).info.duration, 3.0);
+        QVERIFY(source(2).raw == (XvRawVideo{640, 360, "yuv420p", 25})); // from its content
+        QCOMPARE(source(3).state, Source::State::Unreadable);
+        QVERIFY(source(3).message.contains(QStringLiteral("Tracks")));
+
+        m_window->tabs()->setCurrentWidget(panel);
+        choose(0);
+        QVERIFY(!panel->rawWidth()->isVisible());
+        choose(3);
+        QVERIFY(panel->rawWidth()->isVisible());
+        QCOMPARE(panel->rawWidth()->value(), 0);
+        panel->rawWidth()->setValue(322);
+        QCOMPARE(source(3).state, Source::State::Unreadable); // the height is missing
+        QCOMPARE(panel->rawWidth()->value(), 322);
+        panel->rawHeight()->setValue(110);
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 20000);
+        QVERIFY(panel->rawNote().contains(QStringLiteral("does not fit")));
+        panel->rawHeight()->setValue(182);
+        panel->rawFrameRate()->setValue(29.97);
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 20000);
+        QCOMPARE(source(3).state, Source::State::Ready);
+        QVERIFY(panel->rawNote().contains(QStringLiteral("150")) && !panel->rawNote().contains(QStringLiteral("does not fit")));
+        QVERIFY(std::abs(source(3).info.duration - 150 * 1001 / 30000.0) < 0.001);
+        QTRY_VERIFY_WITH_TIMEOUT(!source(3).thumbnail.isNull(), 10000);
+        QTRY_VERIFY_WITH_TIMEOUT(!m_window->preview()->picture().isNull(), 10000);
+        shot(QStringLiteral("raw"));
+
+        // A crop does not survive another size, but another frame rate
+        m_window->editPanel()->setCrop({10, 10, 100, 100});
+        QVERIFY(source(3).edit.crop.isSet());
+        panel->rawFrameRate()->setValue(50);
+        QVERIFY(source(3).edit.crop.isSet());
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 20000);
+        choose(1);
+        QCOMPARE(panel->rawFormat()->currentData().toString(), QStringLiteral("yuv420p"));
+        panel->rawFormat()->setCurrentIndex(panel->rawFormat()->findData(QStringLiteral("nv12")));
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 20000);
+        QCOMPARE(source(1).info.tracks[0].pixelFormat, std::string("nv12"));
+        QCOMPARE(source(2).raw.pixelFormat, std::string("yuv420p"));
+        panel->rawFormat()->setCurrentIndex(panel->rawFormat()->findData(QStringLiteral("yuv420p")));
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 20000);
+
+        // To raw video and to a usual format
+        m_window->presetPanel()->choose(QStringLiteral("yuv"));
+        convert();
+        QCOMPARE(QFileInfo(source(0).output).fileName(), QStringLiteral("a_320x180_25fps_yuv420p.yuv"));
+        QCOMPARE(QFileInfo(source(3).output).fileName(), QStringLiteral("strange_100x100_50fps_yuv420p.yuv"));
+        QCOMPARE(QFileInfo(source(3).output).size(), qint64(150) * 100 * 100 * 3 / 2);
+        QCOMPARE(result(3).raw->width, 100);
+        m_window->presetPanel()->choose(QStringLiteral("mp4-h264"));
+        convert();
+        for (int row = 0; row < 4; ++row)
+            QCOMPARE(source(row).state, Source::State::Done);
+        QCOMPARE(result(1).tracks[0].width, 320);
+        QVERIFY(std::abs(result(1).duration - 3) < 0.05);
+        QCOMPARE(result(3).tracks[0].width, 100);
+
+        // One setting for all
+        choose(1);
+        for (QPushButton *b : panel->findChildren<QPushButton *>())
+            if (b->text().contains(QStringLiteral("all raw")))
+                b->click();
+        QTRY_VERIFY_WITH_TIMEOUT(read(), 20000);
+        QCOMPARE(source(2).raw.width, 320);
+        QVERIFY(!source(0).raw.isSet());
     }
 
     // A live stream is recorded until the button is pressed; the next file follows

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <XvMedia/XvMediaInfo.h>
+#include <XvMedia/XvRawVideo.h>
 #include <XvMedia/XvSettings.h>
 
 #include <QAbstractListModel>
@@ -20,6 +21,7 @@ struct Source {
     XvEdit edit;
     std::vector<int> tracks; // empty: chosen automatically
     QString textEncoding;    // of subtitles, see XvInput
+    XvRawVideo raw;          // what the pictures of a raw video are like, once it is known
     QStringList sounds;      // microphones and the like that are recorded together with it
     bool minimize = false;   // the window while this is recorded
     double progress = 0;
@@ -27,6 +29,9 @@ struct Source {
     QString output;  // the finished file
 
     bool isReadable() const { return state != State::Reading && state != State::Unreadable; }
+    bool isRaw() const { return XvIsRawVideo(url.toStdString()) && (state == State::Reading || state == State::Unreadable || info.raw); }
+    // For the library
+    QString address() const { return raw.isSet() ? QString::fromStdString(XvRawVideoUrl(url.toStdString(), raw)) : url; }
     const XvTrack *video() const { return info.best(XvTrackType::Video); }
 };
 

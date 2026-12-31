@@ -12,6 +12,7 @@
 #include <XvMedia/XvCapture.h>
 #include <XvMedia/XvCatalog.h>
 #include <XvMedia/XvMidi.h>
+#include <XvMedia/XvRawVideo.h>
 
 #include <QAction>
 #include <QApplication>
@@ -95,12 +96,13 @@ MainWindow::MainWindow(QWidget *parent)
     });
     connect(m_loader, &MediaLoader::loaded, this, [this](int id, const XvMediaInfo &info, const QImage &thumbnail) {
         const Source *known = m_model->find(id);
-        if (!known)
+        if (!known || (known->raw.isSet() && info.url != known->address().toStdString())) // it was changed in the meantime
             return;
         const bool first = known->state == Source::State::Reading;
         m_model->change(id, [&](Source &s) {
             if (first) {
                 s.info = info;
+                s.raw = info.raw.value_or(XvRawVideo());
                 s.state = Source::State::Ready;
             }
             if (!thumbnail.isNull())
@@ -110,13 +112,20 @@ MainWindow::MainWindow(QWidget *parent)
             onSourceChanged();
         updateActions();
     });
-    connect(m_loader, &MediaLoader::failed, this, [this](int id, const QString &error) {
+    connect(m_loader, &MediaLoader::failed, this, [this](int id, const QString &url, const QString &error) {
+        const Source *known = m_model->find(id);
+        if (!known || url != known->address())
+            return;
+        const bool ask = known->isRaw() && !known->raw.isSet();
         m_model->change(id, [&](Source &s) {
             s.state = Source::State::Unreadable;
-            s.message = error;
+            s.message = ask ? tr("The size of the pictures is not known. Enter it in the tab “Tracks”.") : error;
         });
-        if (id == m_current)
+        if (id == m_current) {
+            if (ask)
+                m_tabs->setCurrentWidget(m_tracks);
             onSourceChanged();
+        }
         updateActions();
     });
     connect(m_loader, &MediaLoader::isList, this, [this](int id, const std::vector<XvEntry> &entries) {
@@ -193,6 +202,26 @@ MainWindow::MainWindow(QWidget *parent)
                 m_model->change(s.id, [&](Source &x) { x.textEncoding = encoding; });
         if (everywhere)
             m_status->setText(tr("The subtitles of all files are read in this encoding now."));
+    });
+
+    connect(m_tracks, &TracksPanel::rawVideoChanged, this, [this](const XvRawVideo &video, bool everywhere) {
+        for (const Source &s : QList<Source>(m_model->sources())) {
+            if (!s.isRaw() || (!everywhere && s.id != m_current) || (s.raw == video && s.state != Source::State::Unreadable))
+                continue;
+            m_model->change(s.id, [&](Source &x) {
+                if (x.raw.width != video.width || x.raw.height != video.height)
+                    x.edit.crop = {}; // was for another picture
+                x.raw = video;
+                x.state = Source::State::Reading;
+                x.message.clear();
+                x.thumbnail = {};
+            });
+            m_loader->load(s.id, m_model->find(s.id)->address());
+        }
+        if (everywhere)
+            m_status->setText(tr("All raw videos are read like this now."));
+        onSourceChanged();
+        updateActions();
     });
 
     // Conversion
@@ -493,6 +522,13 @@ QString MainWindow::outputFor(const Source &source, const QString &suffix, QStri
     if (base.trimmed().isEmpty())
         base = QStringLiteral("media");
     base += suffix;
+    if (m_output.container == "yuv" && source.video()) { // nothing else would tell what is in it
+        XvOutputSettings output = m_output;
+        if (output.video.encoder == XvCopy)
+            output.video.encoder = "rawvideo";
+        const bool copy = m_output.video.encoder == XvCopy && source.info.raw;
+        base += QLatin1Char('_') + QString::fromStdString(XvRawVideoName(copy ? *source.info.raw : XvRawResult(*source.video(), source.edit, output)));
+    }
 
     const QString extension = QString::fromStdString(XvCatalog::extension(m_output));
     // These consist of many files and get their own folder
@@ -518,7 +554,7 @@ std::vector<Task> MainWindow::makeTasks(QString &error, bool createFolders)
     const int mode = m_mode->currentData().toInt();
     const auto inputOf = [](const Source &s) {
         XvInput input;
-        input.url = s.url.toStdString();
+        input.url = s.address().toStdString();
         input.backend = s.info.backend; // finding out again would only take time
         input.edit = s.edit;
         input.tracks = s.tracks;

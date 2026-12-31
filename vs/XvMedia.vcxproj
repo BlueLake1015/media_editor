@@ -52,6 +52,7 @@
     <ClInclude Include="..\media\include\XvMedia\XvMidi.h" />
     <ClInclude Include="..\media\include\XvMedia\XvPlayer.h" />
     <ClInclude Include="..\media\include\XvMedia\XvPreview.h" />
+    <ClInclude Include="..\media\include\XvMedia\XvRawVideo.h" />
     <ClInclude Include="..\media\include\XvMedia\XvSettings.h" />
     <ClInclude Include="..\media\include\XvMedia\XvTranscoder.h" />
     <ClInclude Include="..\media\src\XvAudioChain.h" />
@@ -65,6 +66,7 @@
     <ClInclude Include="..\media\src\XvMidi.h" />
     <ClInclude Include="..\media\src\XvMuxer.h" />
     <ClInclude Include="..\media\src\XvQueue.h" />
+    <ClInclude Include="..\media\src\XvRawVideo.h" />
     <ClInclude Include="..\media\src\XvSource.h" />
     <ClInclude Include="..\media\src\XvVideoChain.h" />
     <ClInclude Include="..\media\src\XvVlc.h" />
@@ -84,6 +86,7 @@
     <ClCompile Include="..\media\src\XvPlayer.cpp" />
     <ClCompile Include="..\media\src\XvPresets.cpp" />
     <ClCompile Include="..\media\src\XvPreview.cpp" />
+    <ClCompile Include="..\media\src\XvRawVideo.cpp" />
     <ClCompile Include="..\media\src\XvSource.cpp" />
     <ClCompile Include="..\media\src\XvTranscoder.cpp" />
     <ClCompile Include="..\media\src\XvVideoChain.cpp" />

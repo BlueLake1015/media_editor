@@ -12,7 +12,7 @@ and Qt 6.
 
 | | |
 |---|---|
-| **Convert** | Any source into any container and codec. 57 presets for the usual purposes (web, editing, DVD, Blu-ray, broadcast, archive, old devices, GIF, audio), 39 containers with the codecs that belong in them, and with *Also show rare formats and codecs* everything else that FFmpeg writes. Containers can also be changed without encoding again. |
+| **Convert** | Any source into any container and codec. 58 presets for the usual purposes (web, editing, DVD, Blu-ray, broadcast, archive, old devices, GIF, audio), 40 containers with the codecs that belong in them, and with *Also show rare formats and codecs* everything else that FFmpeg writes. Containers can also be changed without encoding again. |
 | **Edit** | Crop with the mouse or in pixels, resize (keep shape, black borders, fill, stretch), logo with position, size and opacity. The preview is made by the same filters as the file. |
 | **Merge** | *Join*: one after another, even if size, frame rate, codec or channels differ. *Combine*: the video of one file with the sound or subtitles of others. |
 | **Record** | The screen, cameras, microphones and what the computer plays, several at the same time and in sync, with a live picture, cropping, logo and pauses. Also live streams and other sources without an end. *Stop and save* ends the file where it is and keeps it; this works for everything else, too. |
@@ -31,6 +31,10 @@ a Matroska stream, so that quality is not lost and copying works here, too. An a
 is replaced by its entries.
 MIDI files (`.mid`, `.kar`, `.rmi`) contain notes instead of sound. FluidSynth plays them with the instruments of a
 sound bank; that of MuseScore is included, and the tab *Tracks* takes any other one (`.sf2`, `.sf3`).
+Raw video (`.yuv`) is nothing but pixels, so the file does not tell the size and the format of its pictures. They are taken
+from the name (`clip_1920x1080_50fps_nv12.yuv`), and what it leaves out is found by trying which size and format let
+neighbouring points match. That can fail, for example if the pictures are black; the tab *Tracks* shows what was found and
+takes other values. Files that are written as `.yuv` get such a name.
 Teletext is only kept when the result is an MPEG transport stream.
 
 Subtitles that are not in UTF-8 are taken for Windows-1252. The tab *Tracks* offers other encodings (Cyrillic,

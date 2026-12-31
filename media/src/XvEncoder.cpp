@@ -132,14 +132,19 @@ AVPixelFormat choosePixelFormat(const XvVideoSettings &settings, AVPixelFormat s
     return avcodec_find_best_pix_fmt_of_list(ended.data(), source, d && (d->flags & AV_PIX_FMT_FLAG_ALPHA), nullptr);
 }
 
+AVRational exactRate(double rate)
+{
+    for (const int fps : {24, 30, 48, 60, 120}) // 23.976 means 24000/1001
+        if (std::abs(rate - fps * 1000.0 / 1001) < 0.006)
+            return {fps * 1000, 1001};
+    return av_d2q(rate, 1001000);
+}
+
 AVRational chooseFrameRate(const XvVideoSettings &settings, AVRational source, const std::string &container)
 {
     AVRational rate = source;
     if (settings.frameRate > 0) {
-        rate = av_d2q(settings.frameRate, 1001000);
-        for (const int fps : {24, 30, 48, 60, 120}) // 23.976 means 24000/1001
-            if (std::abs(settings.frameRate - fps * 1000.0 / 1001) < 0.006)
-                rate = {fps * 1000, 1001};
+        rate = exactRate(settings.frameRate);
     } else if (rate.num <= 0 || rate.den <= 0) {
         rate = {25, 1};
     }

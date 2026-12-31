@@ -1,8 +1,10 @@
 #include "XvSource.h"
 
 #include "XvCharset.h"
+#include "XvEncoder.h"
 #include "XvLoopback.h"
 #include "XvMidi.h"
+#include "XvRawVideo.h"
 #include "XvVlcBridge.h"
 
 extern "C" {
@@ -52,6 +54,18 @@ bool parseDvd(const std::string &url, DvdTitle &out)
     return true;
 }
 
+// Some files are called .yuv although they have a header
+bool isY4m(const std::string &file)
+{
+    AVIOContext *io = nullptr;
+    char start[10] = {};
+    if (avio_open2(&io, file.c_str(), AVIO_FLAG_READ, nullptr, nullptr) < 0)
+        return false;
+    avio_read(io, reinterpret_cast<unsigned char *>(start), sizeof start);
+    avio_closep(&io);
+    return std::memcmp(start, "YUV4MPEG2 ", sizeof start) == 0;
+}
+
 InputPtr openInput(const std::string &url, const AVInputFormat *format, Dictionary &options, const Interrupt &interrupt, int &error)
 {
     AVFormatContext *c = avformat_alloc_context();
@@ -79,6 +93,14 @@ Source::Source(const std::string &url, XvBackend backend, const std::atomic<bool
     if (XvIsCapture(url)) {
         openCapture();
         readInfo();
+        return;
+    }
+    std::string file = url;
+    if (XvRawVideo video; parseRawVideo(url, file, video) || (XvIsRawVideo(url) && !isY4m(url))) {
+        openRaw(file, video);
+        readInfo();
+        if (options.startTime > 0)
+            seek(options.startTime);
         return;
     }
     DvdTitle dvd;
@@ -144,6 +166,44 @@ void Source::openFFmpeg()
         fail("This cannot be read", error);
     m_info.backend = XvBackend::FFmpeg;
     m_offset = m_format->start_time != AV_NOPTS_VALUE ? -m_format->start_time : 0;
+    orderTracks();
+}
+
+void Source::openRaw(const std::string &file, XvRawVideo video)
+{
+    std::error_code ec;
+    if (file.find("://") == std::string::npos && !std::filesystem::exists(toPath(file), ec))
+        throw Error("The file does not exist");
+    if (!video.isSet())
+        video = XvGuessRawVideo(file);
+    if (!video.isSet())
+        throw Error("This raw video does not tell the size of its pictures");
+    const AVPixelFormat format = rawPixelFormat(video);
+    m_pictureBytes = XvRawPictureBytes(video);
+    if (m_pictureBytes <= 0)
+        throw Error("There are no pictures with " + std::to_string(video.width) + " x " + std::to_string(video.height) + " points in the format \"" + video.pixelFormat + "\"");
+    if (!(video.frameRate > 0 && video.frameRate <= 1000))
+        video.frameRate = XvRawVideo().frameRate;
+    const AVRational rate = exactRate(video.frameRate);
+
+    Dictionary options;
+    options.set("video_size", std::to_string(video.width) + "x" + std::to_string(video.height));
+    options.set("pixel_format", av_get_pix_fmt_name(format));
+    options.set("framerate", std::to_string(rate.num) + "/" + std::to_string(rate.den));
+    int error = 0;
+    m_format = openInput(file, av_find_input_format("rawvideo"), options, m_interrupt, error);
+    if (!m_format)
+        fail("This cannot be read", error);
+    const int64_t size = avio_size(m_format->pb);
+    if (size >= 0 && size < m_pictureBytes)
+        throw Error("The file is smaller than one picture with " + std::to_string(video.width) + " x " + std::to_string(video.height) + " points");
+    m_format->streams[0]->avg_frame_rate = m_format->streams[0]->r_frame_rate = rate;
+    if (video.pixelFormat == "yv12")
+        m_format->streams[0]->codecpar->codec_tag = MKTAG('Y', 'V', '1', '2'); // the decoder exchanges the colours
+    m_info.url = XvRawVideoUrl(file, video);
+    m_info.backend = XvBackend::FFmpeg;
+    m_info.raw = video;
+    m_info.duration = size > 0 ? double(size / m_pictureBytes) * rate.den / rate.num : 0;
     orderTracks();
 }
 
@@ -411,7 +471,10 @@ void Source::readInfo()
     const AVFormatContext *f = m_format.get();
     m_info.container = m_bridge ? "" : f->iformat->name;
     m_info.containerName = m_bridge ? "" : f->iformat->long_name;
-    m_info.duration = f->duration > 0 ? double(f->duration) / AV_TIME_BASE : 0;
+    if (m_info.raw)
+        m_info.containerName = "Raw video";
+    else
+        m_info.duration = f->duration > 0 ? double(f->duration) / AV_TIME_BASE : 0;
     if (m_bridge)
         m_info.duration = m_bridge->duration();
     m_info.bitRate = m_bridge ? 0 : f->bit_rate;
@@ -427,7 +490,7 @@ void Source::readInfo()
         m_info.bitRate = 0;
     }
     std::error_code ec;
-    const auto size = std::filesystem::file_size(toPath(m_url), ec);
+    const auto size = std::filesystem::file_size(toPath(fileOf(m_url)), ec);
     m_info.size = ec ? 0 : int64_t(size);
 
     for (int i = 0; i < int(m_streams.size()); ++i) {
@@ -548,6 +611,11 @@ bool Source::read(AVPacket *packet)
             throw Error(m_midi->error());
         if (error == AVERROR_EXIT)
             throw Cancelled();
+        if (error >= 0 && packet->size < m_pictureBytes) {
+            av_packet_unref(packet);
+            m_broken = "the last picture is not complete";
+            return false;
+        }
         if (error < 0) {
             if (error != AVERROR_EOF)
                 m_broken = errorString(error);
@@ -606,6 +674,12 @@ void Source::seek(double seconds)
         openVlc(seconds);
         return;
     }
+    if (m_info.raw) { // FFmpeg would read everything up to there
+        const auto picture = int64_t(std::max(0.0, seconds) * exactRate(m_info.raw->frameRate).num / exactRate(m_info.raw->frameRate).den + 0.001);
+        const int64_t count = avio_size(m_format->pb) / m_pictureBytes;
+        av_seek_frame(m_format.get(), -1, std::clamp<int64_t>(picture, 0, std::max<int64_t>(count - 1, 0)) * m_pictureBytes, AVSEEK_FLAG_BYTE);
+        return;
+    }
     const int64_t target = std::llround(seconds * AV_TIME_BASE) - m_offset;
     if (avformat_seek_file(m_format.get(), -1, INT64_MIN, target, target, 0) < 0)
         av_seek_frame(m_format.get(), -1, target, AVSEEK_FLAG_BACKWARD);
@@ -659,7 +733,7 @@ Source::Picture Source::picture(int track) const
     if (const AVRational rate = av_guess_frame_rate(m_format.get(), s, nullptr); valid(rate))
         p.frameRate = rate;
     // Some files claim the resolution of their clock as frame rate
-    if (av_q2d(p.frameRate) > 121)
+    if (av_q2d(p.frameRate) > 121 && !m_info.raw)
         p.frameRate = valid(s->avg_frame_rate) ? av_d2q(std::round(av_q2d(s->avg_frame_rate) * 100) / 100, 1000) : AVRational{30, 1};
     p.untimed = m_format->iformat->flags & AVFMT_NOTIMESTAMPS;
     p.interlaced = m_info.tracks[size_t(track)].interlaced;
@@ -700,6 +774,8 @@ bool XvProbe(const std::string &url, XvMediaInfo &info, std::string &error, XvBa
 std::vector<XvEntry> XvListEntries(const std::string &url)
 {
     xv::initFFmpeg();
+    if (XvIsRawVideo(url))
+        return {};
     try {
         std::vector<XvEntry> entries;
         if (xv::isDisc(url)) {

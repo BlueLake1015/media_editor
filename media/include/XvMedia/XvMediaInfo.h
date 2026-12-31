@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -51,13 +52,24 @@ struct XvChapter {
     std::string title;
 };
 
+// What the pictures of a raw video look like, see XvRawVideo.h
+struct XvRawVideo {
+    int width = 0, height = 0;           // 0: not known
+    std::string pixelFormat = "yuv420p"; // FFmpeg's name, or "yv12"
+    double frameRate = 25;
+
+    bool isSet() const { return width > 0 && height > 0; }
+    bool operator==(const XvRawVideo &) const = default;
+};
+
 struct XvMediaInfo {
-    std::string url;
+    std::string url;                       // of raw video always that of XvRawVideoUrl()
     XvBackend backend = XvBackend::FFmpeg; // the one that opened it
     std::string container;                 // "matroska,webm"
     std::string containerName;             // "Matroska / WebM"
     bool midi = false;                     // notes, see XvMidi.h
     bool live = false;                     // a screen, camera or microphone, see XvCapture.h
+    std::optional<XvRawVideo> raw;         // what the pictures of a raw video were taken for
     double duration = 0;                   // seconds, 0 if unknown
     int64_t size = 0;                      // bytes, 0 if unknown
     int64_t bitRate = 0;

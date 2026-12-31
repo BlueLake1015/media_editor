@@ -6,6 +6,7 @@ add_library(XvMedia SHARED
   include/XvMedia/XvMidi.h
   include/XvMedia/XvPlayer.h
   include/XvMedia/XvPreview.h
+  include/XvMedia/XvRawVideo.h
   include/XvMedia/XvSettings.h
   include/XvMedia/XvTranscoder.h
   src/XvAudioChain.cpp
@@ -32,6 +33,8 @@ add_library(XvMedia SHARED
   src/XvPresets.cpp
   src/XvPreview.cpp
   src/XvQueue.h
+  src/XvRawVideo.cpp
+  src/XvRawVideo.h
   src/XvSource.cpp
   src/XvSource.h
   src/XvTranscoder.cpp

@@ -31,6 +31,7 @@ struct AudioFormat {
 // The pixel format in which the encoder gets its pictures
 AVPixelFormat choosePixelFormat(const XvVideoSettings &settings, AVPixelFormat source);
 // The nearest rate that the encoder can write, or that is usual for a source with an odd one
+AVRational exactRate(double rate); // 29.97 is 30000/1001
 AVRational chooseFrameRate(const XvVideoSettings &settings, AVRational source, const std::string &container);
 AudioFormat chooseAudioFormat(const XvAudioSettings &settings, const AudioFormat &source, const std::string &container);
 

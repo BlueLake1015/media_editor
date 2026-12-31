@@ -6,12 +6,15 @@
 #include <XvMedia/XvMidi.h>
 
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QFormLayout>
 #include <QHBoxLayout>
 #include <QLabel>
 #include <QLocale>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -54,7 +57,8 @@ static QString describe(const XvTrack &t)
 }
 
 TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel), m_tree(new QTreeWidget), m_text(new QWidget), m_encoding(new QComboBox), m_sample(new QLabel),
-      m_midi(new QWidget), m_bank(new QLabel)
+      m_midi(new QWidget), m_bank(new QLabel), m_raw(new QWidget), m_rawWidth(new QSpinBox), m_rawHeight(new QSpinBox), m_rawFormat(new QComboBox),
+      m_rawFrameRate(new QDoubleSpinBox), m_rawNote(new QLabel)
 {
     m_info->setWordWrap(true);
     m_info->setTextInteractionFlags(Qt::TextSelectableByMouse);
@@ -129,7 +133,93 @@ TracksPanel::TracksPanel(QWidget *parent) : QWidget(parent), m_info(new QLabel),
             chooseSoundFont(file);
     });
     connect(included, &QPushButton::clicked, this, [this] { chooseSoundFont({}); });
+    buildRaw();
+    layout->addWidget(m_raw);
     setSource(nullptr);
+}
+
+void TracksPanel::buildRaw()
+{
+    auto *heading = new QLabel(tr("Raw video"));
+    heading->setObjectName(QStringLiteral("heading"));
+    for (QSpinBox *b : {m_rawWidth, m_rawHeight}) {
+        b->setRange(0, 16384);
+        b->setSpecialValueText(tr("unknown"));
+        b->setKeyboardTracking(false); // not while a number is being written
+    }
+    m_rawWidth->setAccessibleName(tr("Width"));
+    m_rawHeight->setAccessibleName(tr("Height"));
+    for (const XvChoice &c : XvRawFormats())
+        m_rawFormat->addItem(QString::fromStdString(c.label), QString::fromStdString(c.value));
+    m_rawFormat->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+    m_rawFrameRate->setRange(1, 1000);
+    m_rawFrameRate->setDecimals(3);
+    m_rawFrameRate->setSuffix(tr(" fps"));
+    m_rawFrameRate->setKeyboardTracking(false);
+    auto *size = new QHBoxLayout;
+    size->setSpacing(6);
+    size->addWidget(m_rawWidth, 1);
+    size->addWidget(new QLabel(QStringLiteral("×")));
+    size->addWidget(m_rawHeight, 1);
+    auto *form = new QFormLayout;
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(8);
+    form->addRow(tr("Size"), size);
+    form->addRow(tr("Pixel format"), m_rawFormat);
+    form->addRow(tr("Frame rate"), m_rawFrameRate);
+    m_rawNote->setObjectName(QStringLiteral("hint"));
+    m_rawNote->setWordWrap(true);
+    auto *all = new QPushButton(tr("Use this for all raw videos"));
+    auto *box = new QVBoxLayout(m_raw);
+    box->setContentsMargins(0, 0, 0, 0);
+    box->setSpacing(8);
+    box->addWidget(heading);
+    box->addLayout(form);
+    box->addWidget(m_rawNote);
+    box->addWidget(all);
+    const auto changed = [this] {
+        // Only one of both numbers makes no picture yet
+        if (!m_updating && rawVideo().isSet())
+            emit rawVideoChanged(rawVideo(), false);
+    };
+    connect(m_rawWidth, &QSpinBox::valueChanged, this, changed);
+    connect(m_rawHeight, &QSpinBox::valueChanged, this, changed);
+    connect(m_rawFormat, &QComboBox::currentIndexChanged, this, changed);
+    connect(m_rawFrameRate, &QDoubleSpinBox::valueChanged, this, changed);
+    connect(all, &QPushButton::clicked, this, [this] {
+        if (rawVideo().isSet())
+            emit rawVideoChanged(rawVideo(), true);
+    });
+}
+
+XvRawVideo TracksPanel::rawVideo() const
+{
+    return {m_rawWidth->value(), m_rawHeight->value(), m_rawFormat->currentData().toString().toStdString(), m_rawFrameRate->value()};
+}
+
+QString TracksPanel::rawNote() const { return m_rawNote->text(); }
+
+void TracksPanel::showRaw(const Source &source)
+{
+    const bool same = m_rawShown == source.id;
+    m_rawShown = source.id;
+    if (source.raw.isSet() || !same) { // what somebody is writing stays
+        m_rawWidth->setValue(source.raw.width);
+        m_rawHeight->setValue(source.raw.height);
+        const QString format = QString::fromStdString(source.raw.pixelFormat);
+        if (m_rawFormat->findData(format) < 0)
+            m_rawFormat->addItem(format, format);
+        m_rawFormat->setCurrentIndex(m_rawFormat->findData(format));
+        m_rawFrameRate->setValue(source.raw.frameRate);
+    }
+    const qint64 bytes = XvRawPictureBytes(source.raw), size = QFileInfo(source.url).size();
+    if (bytes > 0 && size > 0 && size % bytes != 0)
+        m_rawNote->setText(tr("The size of the file does not fit: %n picture(s) and a part of another one. Something is probably wrong.", nullptr, int(size / bytes)));
+    else if (bytes > 0 && size > 0)
+        m_rawNote->setText(tr("%n picture(s). The file itself does not tell all this. If the picture looks wrong, try other values.", nullptr, int(size / bytes)));
+    else
+        m_rawNote->setText(tr("The file does not tell how large its pictures are, and it could not be found out. Enter it here."));
+    m_raw->show();
 }
 
 void TracksPanel::chooseSoundFont(const QString &path)
@@ -160,6 +250,10 @@ void TracksPanel::setSource(const Source *source)
     m_file.clear();
     m_text->hide();
     m_midi->hide();
+    if (source && source->isRaw())
+        showRaw(*source);
+    else
+        m_raw->hide();
     if (!source || !source->isReadable()) {
         m_info->setText(!source ? tr("Choose a file to see its tracks.") : source->state == Source::State::Reading ? tr("Reading…") : source->message);
         m_updating = false;

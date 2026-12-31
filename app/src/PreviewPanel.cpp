@@ -154,7 +154,7 @@ void PreviewPanel::setSource(const Source *source, const XvOutputSettings &outpu
     m_hasVideo = m_hasSound = m_live = false;
     m_output = output;
     if (source && source->isReadable()) {
-        m_url = source->url;
+        m_url = source->address();
         m_edit = source->edit;
         if (const XvTrack *v = source->video()) {
             m_track = *v;

@@ -5,6 +5,7 @@
 #include "XvMedia/XvCatalog.h"
 #include "XvMuxer.h"
 #include "XvQueue.h"
+#include "XvRawVideo.h"
 #include "XvSource.h"
 #include "XvVideoChain.h"
 
@@ -258,8 +259,10 @@ public:
         m.offset = offset;
         if (track >= 0) // here, because the reader changes what it reads from later
             m.decoder = clip.source->openDecoder(track);
-        // Uncompressed pictures of a screen would fill the memory
-        if (track >= 0 && clip.source->info().live && clip.source->info().tracks[size_t(track)].type == XvTrackType::Video)
+        // Uncompressed pictures would fill the memory. With sound in the same file the reader must not wait for them.
+        const auto &tracks = clip.source->info().tracks;
+        if (track >= 0 && tracks[size_t(track)].type == XvTrackType::Video
+            && (clip.source->info().live || (tracks.size() == 1 && clip.source->stream(track)->codecpar->codec_id == AV_CODEC_ID_RAWVIDEO)))
             m_queue.limit(6);
         m_queue.push(std::move(m));
     }
@@ -555,6 +558,8 @@ private:
         m_settings = fixedFormat(m_settings, av_q2d(m_source.frameRate));
         if (m_container == "y4m" && m_settings.pixelFormat.empty() && isRgb(AVPixelFormat(frame->format)))
             m_settings.pixelFormat = "yuv444p"; // it knows no RGB
+        if (m_container == "yuv" && m_settings.pixelFormat.empty())
+            m_settings.pixelFormat = av_get_pix_fmt_name(rawFormatLike(AVPixelFormat(frame->format)));
         if (m_container == "ico" && m_settings.pixelFormat.empty())
             m_settings.pixelFormat = m_settings.encoder == "png" ? "rgba" : "bgra";
         out.format = choosePixelFormat(m_settings, AVPixelFormat(frame->format));
@@ -689,7 +694,7 @@ private:
 bool sameFile(const std::string &a, const std::string &b)
 {
     std::error_code ec;
-    return std::filesystem::equivalent(toPath(a), toPath(b), ec) && !ec;
+    return std::filesystem::equivalent(toPath(fileOf(a)), toPath(b), ec) && !ec;
 }
 
 } // namespace
@@ -774,7 +779,7 @@ void XvTranscoder::Impl::openClips()
             options.clock = &shared.clock;
             clip->source = std::make_unique<Source>(input.url, input.backend, shared.abort, options);
         } catch (const std::exception &e) {
-            throw Error(input.url + ": " + e.what());
+            throw Error(fileOf(input.url) + ": " + e.what());
         }
         chooseTracks(*clip);
         clips.push_back(std::move(clip));
@@ -835,7 +840,7 @@ void XvTranscoder::Impl::chooseTracks(Clip &clip)
     if (!settings.subtitles)
         clip.subtitles.clear();
     if (clip.video < 0 && clip.audio.empty() && clip.subtitles.empty())
-        throw Error("Nothing of " + info.url + " can be used for this format");
+        throw Error("Nothing of " + fileOf(info.url) + " can be used for this format");
 }
 
 // Tracks that should be copied into a container that cannot hold them are encoded instead
@@ -850,8 +855,14 @@ void XvTranscoder::Impl::resolveCopies()
                 tracks = clip->video >= 0 ? std::vector<int>{clip->video} : std::vector<int>{};
             for (const int t : tracks) {
                 const AVCodecID id = clip->source->stream(t)->codecpar->codec_id;
-                if (canStore(*container, id))
+                const bool raw = clip->source->info().raw.has_value();
+                if (video && container->id == "yuv" ? raw : !raw && canStore(*container, id))
                     continue;
+                if (raw) {
+                    encoder = usual.empty() ? throw Error(container->label + " cannot hold raw video") : usual.front();
+                    shared.warn("Raw video is not copied, because most programs could not open it. It was encoded with " + encoder + ".");
+                    return;
+                }
                 if (usual.empty())
                     throw Error(container->label + " cannot hold " + avcodec_get_name(id));
                 encoder = usual.front();
@@ -876,7 +887,7 @@ void XvTranscoder::Impl::requireSame(const std::vector<int> &sources, const char
     const AVCodecParameters *first = nullptr;
     for (size_t i = 0; i < clips.size(); ++i) {
         if (sources[i] < 0)
-            throw Error(std::string("These files cannot be joined without encoding: ") + clips[i]->input->url + " has no " + what);
+            throw Error(std::string("These files cannot be joined without encoding: ") + fileOf(clips[i]->input->url) + " has no " + what);
         const AVCodecParameters *p = clips[i]->source->stream(sources[i])->codecpar;
         if (!first) {
             first = p;
@@ -886,8 +897,9 @@ void XvTranscoder::Impl::requireSame(const std::vector<int> &sources, const char
         const bool header = inBand || first->extradata_size == 0 || p->extradata_size == 0
             || (first->extradata_size == p->extradata_size && std::memcmp(first->extradata, p->extradata, size_t(p->extradata_size)) == 0);
         if (p->codec_id != first->codec_id || p->width != first->width || p->height != first->height || p->sample_rate != first->sample_rate
-            || p->ch_layout.nb_channels != first->ch_layout.nb_channels || !header)
-            throw Error(std::string("These files cannot be joined without encoding: the ") + what + " of " + clips[i]->input->url
+            || p->ch_layout.nb_channels != first->ch_layout.nb_channels || !header
+            || (p->codec_id == AV_CODEC_ID_RAWVIDEO && (p->format != first->format || p->codec_tag != first->codec_tag)))
+            throw Error(std::string("These files cannot be joined without encoding: the ") + what + " of " + fileOf(clips[i]->input->url)
                         + " differs from the first file. Choose an encoder.");
     }
 }
@@ -901,7 +913,7 @@ void XvTranscoder::Impl::addTracks(Lane &lane, Muxer *muxer, int pass, bool with
         std::vector<int> sources;
         for (const Clip *clip : lane.clips) {
             if (clip->video < 0)
-                throw Error("These files cannot be joined: " + clip->input->url + " has no video");
+                throw Error("These files cannot be joined: " + fileOf(clip->input->url) + " has no video");
             sources.push_back(clip->video);
         }
         if (settings.video.encoder == XvCopy) {
@@ -1013,7 +1025,7 @@ void XvTranscoder::Impl::read(Lane &lane, Muxer *muxer, int cover, const Clip *c
                         "their encoding.");
         if (muxer && !clip.source->broken().empty())
             shared.warn(clip.source->info().live ? "The recording ended by itself: " + clip.source->broken() + "."
-                                                 : clip.input->url + " could not be read to the end (" + clip.source->broken() + ").");
+                                                 : fileOf(clip.input->url) + " could not be read to the end (" + clip.source->broken() + ").");
         if (clip.source->info().live && clip.video >= 0) {
             // Cameras deliver fewer pictures when it is dark; a screen always could deliver all
             const double wanted = shared.position * clip.source->info().tracks[size_t(clip.video)].frameRate;

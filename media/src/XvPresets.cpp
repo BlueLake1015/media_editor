@@ -141,6 +141,7 @@ const std::vector<XvPreset> &table()
 
             {"ffv1", archive, "FFV1 and FLAC (MKV)", "Exact copy of picture and sound.", output("mkv", quality("ffv1"), audio("flac"))},
             {"utvideo", archive, "Ut Video and PCM (AVI)", "Fast to edit, large files.", output("avi", quality("utvideo"), audio("pcm_s16le"))},
+            {"yuv", archive, "Raw video (YUV)", "Nothing but pixels, without sound. The file name tells their size and format.", output("yuv", quality("rawvideo"), silent)},
 
             {"avi-xvid", old, "AVI, Xvid and MP3", "For DivX players.", output("avi", with(sized(quality("libxvid", 4), 720, 576), 250, 0), audio("libmp3lame", 192, 0, 2))},
             {"wmv", old, "Windows Media (WMV)", "For old Windows programs.", output("wmv", quality("wmv2", 4), audio("wmav2", 192))},

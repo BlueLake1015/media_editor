@@ -15,7 +15,7 @@
 
 // What VLC lists for its own dialogs, by the most usual first
 static const char *const videoTypes = "mp4 mkv avi mov webm ts m2ts mts mpg mpeg vob wmv flv m4v 3gp 3g2 ogv ogm asf divx f4v mxf mpe m2v m1v mpv2 mp2v m2t trp tp "
-                                      "rm rmvb dv dvr-ms wtv nsv nuv nut amv bik roq gxf mjpg mjpeg h264 264 h265 265 hevc av1 ivf y4m yuv vro rec tod mod evo ps ty xesc tod mts";
+                                      "rm rmvb dv dvr-ms wtv nsv nuv nut amv bik roq gxf mjpg mjpeg h264 264 h265 265 hevc av1 ivf y4m yuv nv12 i420 yv12 uyvy yuy2 rgb vro rec tod mod evo ps ty xesc tod mts";
 static const char *const audioTypes = "mp3 m4a aac flac wav ogg opus wma ac3 eac3 dts mka oga aiff aif aifc ape alac amr au awb caf dsf dff mp2 mpa mpc oma ra ram "
                                       "s3m sid snd spx tak tta voc vqf w64 wv xm it mod mid midi kar rmi thd truehd mlp adts gsm mpga";
 static const char *const otherTypes = "srt ass ssa vtt sub idx sup gif webp apng iso zip rar 7z m3u m3u8 pls xspf asx wpl cue";
@@ -94,14 +94,14 @@ MediaLoader::~MediaLoader()
 
 void MediaLoader::load(int id, const QString &url)
 {
-    m_pool.start([this, id, name = url.toStdString()] {
+    m_pool.start([this, id, url, name = url.toStdString()] {
         XvMediaInfo info;
         std::string error;
         if (XvIsCapture(name)) { // the preview shows it, as most devices can only be opened once
             if (XvProbe(name, info, error, XvBackend::FFmpeg, &m_abort))
                 emit loaded(id, info, {});
             else if (!m_abort)
-                emit failed(id, QString::fromStdString(error));
+                emit failed(id, url, QString::fromStdString(error));
             return;
         }
         // Lists are only looked for in what is not a film itself
@@ -113,13 +113,13 @@ void MediaLoader::load(int id, const QString &url)
                 return;
             }
             if (!XvProbe(name, info, error, XvBackend::Auto, &m_abort)) {
-                emit failed(id, QString::fromStdString(error));
+                emit failed(id, url, QString::fromStdString(error));
                 return;
             }
         }
         emit loaded(id, info, {});
         XvPreview preview;
-        if (preview.open(name))
+        if (preview.open(info.url))
             // Not the first picture, which is often black
             if (const QImage image = toImage(preview.source(std::min(info.duration * 0.1, 30.0), 176, 100), false); !image.isNull())
                 emit loaded(id, info, image);
